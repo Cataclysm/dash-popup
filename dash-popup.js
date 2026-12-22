@@ -19,7 +19,7 @@
 // Phones: below 640 px the pop-up is a bottom sheet (safe areas, dynamic viewport height, swipe down on its header to
 // close).
 
-const VERSION = '1.0.1';
+const VERSION = '1.0.2';
 const TAG = 'dash-popup';
 const P = globalThis.__dashPopup || (globalThis.__dashPopup = {});
 
@@ -188,9 +188,10 @@ function onNav(ev) {
     else if (trail.length > 1 && trail[trail.length - 2].hash === h) trail.pop();
     else if (!top || top.hash !== h) trail = [{hash: h, pushed: false}];
   } else {
+    const replaced = ev.detail && ev.detail.replace;
     if (!def) trail = [];
-    else if (top && top.hash === h) { /* same pop-up, e.g. our own replace */ }
-    else if (ev.detail && ev.detail.replace) { if (top) top.hash = h; else trail = [{hash: h, pushed: false}]; }
+    else if (top && top.hash === h) { if (!replaced) history.back(); }   // opened twice (double click): drop the second step
+    else if (replaced) { if (top) top.hash = h; else trail = [{hash: h, pushed: false}]; }
     else trail.push({hash: h, pushed: true});
   }
   render();
@@ -205,10 +206,11 @@ function close() {
 }
 
 // --- overlay ----------------------------------------------------------------------------------------------------------
-// hass is polled while a pop-up is open (4x per second): HA replaces the hass object on every state batch, and a
-// timer instead of a per-frame loop lets phones idle between updates
+// hass is polled while a pop-up is open (4x per second): HA replaces the hass object on every state batch (from 2027.1
+// on only its states: the cards then get them from HA themselves), and a timer instead of a per-frame loop lets phones
+// idle between updates
 const PUMP_MS = 250;
-let host = null, root = null, shown = null, stack = null, lastHass = null, raf = 0, building = 0, scrollLock = '';
+let host = null, root = null, shown = null, stack = null, lastHass = null, headState, raf = 0, building = 0, scrollLock = '';
 // built pop-ups are kept (most recently used first) so reopening one is instant
 const built = new Map(), KEEP = 8;
 function mount() {
@@ -261,6 +263,7 @@ function swipe(sheet, handle) {
 const ON = ['on', 'open', 'heat', 'cool', 'heat_cool', 'playing', 'cleaning', 'home'];
 function header(def) {
   const h = hass(), s = def.entity && h?.states?.[def.entity];
+  headState = s;
   const live = s && !['unavailable', 'unknown'].includes(s.state), on = s && ON.includes(s.state);
   const sub = s ? (h.formatEntityState ? h.formatEntityState(s) : s.state) : '';   // HA's own, translated state text
   const canToggle = s && /^(switch|light|fan|input_boolean|automation)\./.test(def.entity);
@@ -275,13 +278,10 @@ function header(def) {
 function pump() {
   raf = 0;
   if (!shown) return;
-  const h = hass();
-  if (h && h !== lastHass) {
-    const def = REG && REG[shown], prev = lastHass;
-    if (!def) { raf = setTimeout(pump, PUMP_MS); return; }
-    lastHass = h;
-    if (stack) stack.hass = h;
-    if (def.entity && (!prev || prev.states[def.entity] !== h.states[def.entity])) root.querySelector('.hd').innerHTML = header(def);
+  const h = hass(), def = REG && REG[shown];
+  if (h && def) {
+    if (h !== lastHass) { lastHass = h; if (stack) stack.hass = h; }
+    if (def.entity && h.states?.[def.entity] !== headState) root.querySelector('.hd').innerHTML = header(def);   // only the entity's state shows in it
   }
   raf = setTimeout(pump, PUMP_MS);
 }
@@ -309,8 +309,8 @@ async function render() {
   const def = top && reg && reg[top.hash];
   if (!def) { hide(); return; }
   if (!mount()) return;
+  const id = ++building;                                   // also stops a pop-up that is still being built
   if (shown && reg[shown] === def) { root.querySelector('.hd').innerHTML = header(def); return; }
-  const id = ++building;
   let el = built.get(def);
   if (!el) {
     el = await build(def);
@@ -323,11 +323,12 @@ async function render() {
   const bd = root.querySelector('.bd');
   bd.replaceChildren(el);
   bd.scrollTop = 0;
-  if (shown) { bd.classList.remove('fade'); void bd.offsetWidth; bd.classList.add('fade'); }
+  const first = !shown;
+  if (!first) { bd.classList.remove('fade'); void bd.offsetWidth; bd.classList.add('fade'); }
   shown = top.hash; stack = el; lastHass = hass();
   root.querySelector('.hd').innerHTML = header(def);
   root.querySelector('.sheet').setAttribute('aria-label', def.name || '');
-  if (!host.classList.contains('open')) {
+  if (first) {
     scrollLock = document.documentElement.style.overflow;
     document.documentElement.style.overflow = 'hidden';
     // start the slide-in only after the new content had a frame to lay out and paint
@@ -426,14 +427,13 @@ class DashRow extends HTMLElement {
   setConfig(c) { needCards(c, 'dash-row'); this._c = c; this._els = null; if (this._h) this.hass = this._h; }
   _watch() { if (!this._ro && typeof ResizeObserver === 'function') { this._ro = new ResizeObserver(() => this._fit()); this._ro.observe(this); } }
   async _build() {
-    const c = this._c;
+    const hp = await helpers(), c = this._c;                // read after the wait: the config may be a newer one by then
     if (!this.shadowRoot) {
       this.attachShadow({mode: 'open'}).innerHTML = `<style>
         :host { display:block; } .r { display:grid; gap:var(--dash-row-gap, 12px); align-items:stretch; }
         .r > * { display:block; min-width:0; height:100%; }</style><div class="r"></div>`;
     }
     if (this.isConnected) this._watch();
-    const hp = await helpers();
     this._els = c.cards.map(cc => {
       const el = hp.createCardElement(cc);
       el.addEventListener('ll-rebuild', ev => { ev.stopPropagation(); this._els = null; this._build(); }, {once: true});
@@ -513,7 +513,7 @@ class DashHeading extends HTMLElement {
         border-radius:var(--ha-card-border-radius, 12px); border:1px solid var(--ha-card-border-color, var(--divider-color, rgba(127,127,127,.25)));
         background:var(--dash-heading-background, linear-gradient(90deg, color-mix(in srgb, ${accent} 16%, transparent), color-mix(in srgb, ${accent} 4%, transparent) 45%, transparent 80%),
           color-mix(in srgb, var(--dash-card-solid, var(--ha-card-background, var(--card-background-color, #1c1c1c))) 50%, transparent));
-        box-shadow:inset 2px 0 0 color-mix(in srgb, ${accent} 85%, transparent), 0 4px 14px rgba(0,0,0,.2);
+        box-shadow:inset 2px 0 0 color-mix(in srgb, ${accent} 85%, transparent), var(--dash-heading-shadow, 0 4px 14px rgba(0,0,0,.2));
         -webkit-backdrop-filter:blur(6px); backdrop-filter:blur(6px); }
       ha-icon { --mdc-icon-size:20px; color:var(--dash-hl, ${accent}); display:flex; }
       .t { font-size:14px; font-weight:600; letter-spacing:.09em; text-transform:uppercase; color:var(--primary-text-color);

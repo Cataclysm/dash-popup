@@ -1,12 +1,12 @@
 {
   "name": "dash-popup",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "private": true,
   "description": "URL-hash pop-ups and layout cards for Home Assistant dashboards",
   "license": "MIT",
   "type": "module",
   "scripts": {
-    "test": "node tests/test-popup.mjs && node tests/test-cards.mjs && node tests/test-fallback.mjs && node tests/test-failure.mjs"
+    "test": "node tests/test-popup.mjs && node tests/test-navigation.mjs && node tests/test-cards.mjs && node tests/test-fallback.mjs && node tests/test-failure.mjs"
   },
   "devDependencies": {
     "jsdom": "^26.0.0"

@@ -14,6 +14,8 @@ ok(row.shadowRoot.querySelector('.r').style.gridTemplateColumns.startsWith('repe
 Object.defineProperty(row, 'clientWidth', {configurable: true, get: () => 390}); row._fit();
 ok(row.shadowRoot.querySelector('.r').style.gridTemplateColumns.startsWith('repeat(1'), 'dash-row: stacked at 390 px');
 const h2 = {...hass}; row.hass = h2; ok(cells.every(c => c.hass === h2), 'dash-row passes a new hass on');
+row.setConfig({cards: [{type: 'old'}]}); row.setConfig({cards: [{type: 'new'}]}); await sleep(20);   // typing in the card editor
+ok(row.shadowRoot.querySelector('.r').textContent === '{"type":"new"}', 'dash-row draws the configuration set last', row.shadowRoot.querySelector('.r').textContent);
 
 const st = document.createElement('dash-stack'); document.body.appendChild(st);
 st.setConfig({cards: [{type: 'c'}, {type: 'd'}]}); st.hass = hass; await sleep(20);
@@ -24,6 +26,7 @@ const hd = document.createElement('dash-heading');
 hd.setConfig({heading: 'Klima <b>', icon: 'mdi:thermometer'});
 ok(hd.shadowRoot.querySelector('.t').textContent === 'Klima <b>' && hd.shadowRoot.querySelector('ha-icon').getAttribute('icon') === 'mdi:thermometer', 'dash-heading: text and icon');
 ok(hd.getGridOptions().columns === 'full', 'dash-heading spans the section');
+ok(/var\(--dash-heading-shadow, 0 4px 14px/.test(hd.shadowRoot.querySelector('style').textContent), 'dash-heading: the theme can set its shadow');
 
 let err = '';
 try { document.createElement('dash-row').setConfig({}); } catch (e) { err = e.message; }

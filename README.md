@@ -186,6 +186,7 @@ All variables are optional; set them in your theme.
 | `dash-stack-shadow` | `ha-card-box-shadow` | Shadow of `dash-stack` |
 | `dash-heading-accent` | `primary-color` | Accent stripe and tint of `dash-heading` |
 | `dash-heading-background` | accent tint over the card colour | Full background of `dash-heading` |
+| `dash-heading-shadow` | `0 4px 14px rgba(0,0,0,.2)` | Drop shadow of `dash-heading` |
 | `dash-hl` | `dash-heading-accent` | Icon colour of `dash-heading` |
 
 The scrim behind the pop-up uses Home Assistant's own dialog variables (`ha-dialog-scrim-backdrop-filter`,

@@ -28,6 +28,7 @@ Assistant's default dark colours. They are not screenshots of a real Home Assist
   switches, lights, fans, input booleans and automations get an on/off toggle.
 - Reloading the page or opening a link that carries the hash opens the pop-up directly.
 - Built pop-ups are kept (the last 8), so reopening one is instant.
+- Optional header card: live information next to the title, so the pop-up's cards need no header of their own.
 - Header texts follow Home Assistant's language: English and German are built in, other languages use English. State
   texts come from Home Assistant and are translated as usual.
 
@@ -101,6 +102,9 @@ views:
 | `name` | no | Title in the header. |
 | `icon` | no | Header icon (default `mdi:dock-window`). |
 | `entity` | no | Header entity: state text, more-info on the icon, toggle for switch, light, fan, input_boolean and automation. |
+| `header_card` | no | A card at the right of the header, shown without a frame; on phones on its own line under the title. |
+| `active` | no | Entity ids: the header icon is highlighted while one of them is on (the header entity does so too). |
+| `active_color` | no | Highlight colour of the icon (default `dash-on`). |
 | `aliases` | no | More hashes that open the same pop-up, e.g. `["#lounge"]`. |
 | `cards` | no | The pop-up's cards (any cards, laid out in a vertical stack). |
 

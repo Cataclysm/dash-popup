@@ -1,6 +1,6 @@
 {
   "name": "dash-popup",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "description": "URL-hash pop-ups and layout cards for Home Assistant dashboards",
   "license": "MIT",

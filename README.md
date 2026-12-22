@@ -26,12 +26,21 @@ No other custom cards are needed. One JavaScript file, no build step, no depende
 
 ## Installation
 
-### HACS (custom repository)
+### Marketplace (Home Assistant 2026.11 and later)
 
-1. HACS → ⋮ → **Custom repositories** → repository `https://github.com/Cataclysm/dash-popup`, type **Dashboard**.
-2. Install **Dash Pop-up**, then reload the browser.
+Dash Pop-up is not in the Marketplace catalogue; add it from its link:
 
-HACS adds the dashboard resource for you.
+1. **Settings → Marketplace → Add from link**.
+2. Enter `https://github.com/Cataclysm/dash-popup` and approve the GitHub sign-in when asked.
+3. Install **Dash Pop-up**, then reload the browser.
+
+If the cards don't show in the card picker after the reload, check that Settings → Dashboards → ⋮ → **Resources** lists
+`dash-popup.js`.
+
+### HACS (before Home Assistant 2026.11)
+
+HACS → ⋮ → **Custom repositories** → repository `https://github.com/Cataclysm/dash-popup`, type **Dashboard**; then
+install **Dash Pop-up** and reload the browser.
 
 ### Manual
 

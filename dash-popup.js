@@ -19,7 +19,7 @@
 // Phones: below 640 px the pop-up is a bottom sheet (safe areas, dynamic viewport height, swipe down on its header to
 // close).
 
-const VERSION = '1.2.0';
+const VERSION = '1.2.1';
 const TAG = 'dash-popup';
 const P = globalThis.__dashPopup || (globalThis.__dashPopup = {});
 
@@ -504,7 +504,7 @@ class DashRow extends HTMLElement {
 // computes its content works out the header's live texts in the same go. The box answers with preventDefault(): when
 // dispatchEvent() returns true, there is no box around the card and it can show the texts itself.
 const STACK_CSS = `
-:host { display:block; }
+:host { display:block; min-width:0; }
 ha-card { display:flex; flex-direction:column; height:100%; box-sizing:border-box; overflow:hidden;
   border:var(--dash-stack-border, var(--ha-card-border-width, 1px) solid var(--ha-card-border-color, var(--divider-color, #e0e0e0)));
   box-shadow:var(--dash-stack-shadow, var(--ha-card-box-shadow, none));
@@ -521,17 +521,22 @@ ha-card { display:flex; flex-direction:column; height:100%; box-sizing:border-bo
 .l ha-icon[hidden] { display:none; }
 .n { font-size:18px; color:var(--primary-text-color); }
 .n2 { font-size:12px; color:var(--secondary-text-color); } .n2:empty { display:none; }
+/* the header keeps its height (32 px, two lines or not) however narrow the box is: first the text at the right wraps, and
+   only then the name, a pill or the second line ends in an ellipsis */
+.h:not(.large) .l { flex:1 1 auto; min-width:0; } .h:not(.large) .l > div { flex:1; min-width:0; }
+.h:not(.large) .n { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; } .h:not(.large) .l.two .n { line-height:19px; }
+.h:not(.large) .n2 { width:0; min-width:100%; line-height:13px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .h.large ha-icon.li { --mdc-icon-size:46px; } .h.large .n { font-size:34px; font-weight:300; line-height:1; } .h.large .n2 { margin-top:4px; }
 .i { display:contents; }
 [data-i] { cursor:pointer; } .l[data-i]:focus-visible, .i [data-i]:focus-visible { outline:2px solid var(--primary-color, #03a9f4); outline-offset:2px; border-radius:4px; }
-.m { font-size:12px; color:var(--secondary-text-color); text-align:right; }
+.m { flex:0 99999 auto; font-size:12px; color:var(--secondary-text-color); text-align:right; }
 .m.ic { display:inline-flex; align-items:center; gap:4px; } .m ha-icon { flex:none; display:flex; --mdc-icon-size:16px; }
 .m + .m { margin-left:12px; }
 .m[data-i] { transition:filter .15s, color .15s; }
-.p { display:inline-flex; flex:none; align-items:center; gap:4px; font-size:12px; padding:4px 10px; border-radius:999px; white-space:nowrap;
+.p { display:inline-flex; flex:0 99999 auto; min-width:0; box-sizing:border-box; align-items:center; gap:4px; font-size:12px; padding:4px 10px; border-radius:999px; white-space:nowrap;
   color:var(--primary-text-color); background:color-mix(in srgb, var(--primary-text-color, #888) 6%, transparent); }
 .p.c { color:color-mix(in srgb, var(--c) 65%, var(--primary-text-color)); background:color-mix(in srgb, var(--c) 17%, transparent); }
-.p.ic { padding-left:7px; } .p ha-icon { flex:none; display:flex; --mdc-icon-size:14px; }
+.p > .x { overflow:hidden; text-overflow:ellipsis; } .p.ic { padding-left:7px; } .p ha-icon { flex:none; display:flex; --mdc-icon-size:14px; }
 .p + .p, .b + .b { margin-left:-4px; } .p + .b { margin-left:4px; }
 .b { width:32px; height:32px; flex:none; border-radius:50%; display:flex; align-items:center; justify-content:center; color:var(--primary-text-color);
   background:color-mix(in srgb, var(--primary-text-color, #888) 6%, transparent); }
@@ -574,7 +579,7 @@ function headerItem(it, i) {
   const text = [].concat(it.text ?? []).map(x => x && typeof x === 'object' ? `<span${x.color ? ` style="color:${esc(x.color)}"` : ''}>${esc(x.text)}</span>` : esc(x)).join('');
   if (st === 'button') return `<span ${attrs('b', it, i)}>${icon}</span>`;
   if (st === 'switch') return `<span ${attrs('w', it, i, 'switch')} aria-checked="${it.active ? 'true' : 'false'}"></span>`;
-  if (st === 'pill') return `<span ${attrs('p' + ic + (it.color ? ' c' : ''), it, i)}>${icon}${text}</span>`;
+  if (st === 'pill') return `<span ${attrs('p' + ic + (it.color ? ' c' : ''), it, i)}>${icon}<span class="x">${text}</span></span>`;
   if (st === 'choice') return `<span class="g">${(it.options || []).map((o, k) => `<span ${attrs('o', o, `${i}.${k}`)}>${esc(o.text)}</span>`).join('')}</span>`;
   // a text that leads somewhere else ends in an arrow
   return `<span ${attrs('m' + ic, it, i)}>${icon}<span>${text}${nav ? ' <span style="position:relative;top:-.08em">›</span>' : ''}</span></span>`;
@@ -665,6 +670,7 @@ class DashStack extends HTMLElement {
       const n = l.querySelector(cls), t = String(v ?? '');
       if (n.textContent !== t) n.textContent = t;
     }
+    l.classList.toggle('two', !!d.secondary);
     h.classList.toggle('large', d.size === 'large');
     h.classList.toggle('wide', !!this._right?.length || items.some(x => x.style === 'choice'));
     h.classList.toggle('end', !this._c.cards.length);

@@ -19,7 +19,7 @@
 // Phones: below 640 px the pop-up is a bottom sheet (safe areas, dynamic viewport height, swipe down on its header to
 // close).
 
-const VERSION = '1.1.0';
+const VERSION = '1.2.0';
 const TAG = 'dash-popup';
 const P = globalThis.__dashPopup || (globalThis.__dashPopup = {});
 
@@ -28,11 +28,17 @@ const TEXT = {
   en: {details: 'Details', toggle: 'On/off', back: 'Back', backTo: 'Back to {name}', close: 'Close',
        noHash: 'dash-popup: "hash" is required', noCards: '{card}: "cards" must be a list of cards',
        noHelpers: 'This pop-up cannot be shown: Home Assistant\'s card helpers are not available.',
-       failed: 'This pop-up cannot be shown: {error}'},
+       failed: 'This pop-up cannot be shown: {error}',
+       normal: 'Normal', large: 'Large', f_name: 'Name', f_secondary: 'Second line', f_icon: 'Icon', f_size: 'Size', f_entity: 'Entity',
+       f_tap_action: 'Tap action', f_active: 'Highlight the icon while one of these is on', h_entity: 'Its state shows on the right.',
+       h_cards: 'The cards, and what else the header can show, are set in the code editor.'},
   de: {details: 'Details', toggle: 'Ein/Aus', back: 'Zurück', backTo: 'Zurück zu {name}', close: 'Schließen',
        noHash: 'dash-popup: „hash“ fehlt', noCards: '{card}: „cards“ muss eine Liste von Karten sein',
        noHelpers: 'Dieses Pop-up kann nicht angezeigt werden: Die Karten-Hilfsfunktionen von Home Assistant fehlen.',
-       failed: 'Dieses Pop-up kann nicht angezeigt werden: {error}'},
+       failed: 'Dieses Pop-up kann nicht angezeigt werden: {error}',
+       normal: 'Normal', large: 'Groß', f_name: 'Name', f_secondary: 'Zweite Zeile', f_icon: 'Symbol', f_size: 'Größe', f_entity: 'Entität',
+       f_tap_action: 'Aktion beim Tippen', f_active: 'Symbol hervorheben, solange eine davon an ist', h_entity: 'Ihr Zustand steht rechts.',
+       h_cards: 'Die Karten und die weiteren Angaben im Kopf werden im Code-Editor gesetzt.'},
 };
 function lang() {
   const l = hass()?.locale?.language || hass()?.language || document.documentElement.lang || navigator.language || 'en';
@@ -271,11 +277,12 @@ function swipe(sheet, handle) {
 const ON = ['on', 'open', 'heat', 'cool', 'heat_cool', 'playing', 'cleaning', 'home'];
 // the states the header shows: the header entity's and those that light up its icon
 const watched = def => [def.entity, ...[].concat(def.active || [])].filter(Boolean);
+const isLit = (def, h) => watched(def).some(id => ON.includes(h?.states?.[id]?.state));
 function header(def) {
   const h = hass(), s = def.entity && h?.states?.[def.entity];
   headStates = watched(def).map(id => h?.states?.[id]);
   const live = s && !['unavailable', 'unknown'].includes(s.state), on = s && ON.includes(s.state);
-  const lit = on || [].concat(def.active || []).some(id => ON.includes(h?.states?.[id]?.state));
+  const lit = isLit(def, h);
   const sub = s ? (h.formatEntityState ? h.formatEntityState(s) : s.state) : '';   // HA's own, translated state text
   const canToggle = s && /^(switch|light|fan|input_boolean|automation)\./.test(def.entity);
   const prev = trail.length > 1 ? REG[trail[trail.length - 2].hash] : null;
@@ -487,30 +494,192 @@ class DashRow extends HTMLElement {
   getCardSize() { return 3; }
 }
 
-// --- custom:dash-stack: several cards in one card frame. HA's vertical stack lays them out; the frame is one ha-card
-// with the theme's border and shadow, and the cards inside lose their own frame.
+// --- custom:dash-stack: a box: several cards in one card frame, with an optional header. HA's vertical stack lays the
+// cards out (a single card stands alone); the frame is one ha-card with the theme's border and shadow, and the cards
+// inside lose their own frame.
+//
+// The header: icon and name on the left, `items` (texts, pills, buttons, switches, choices), Home Assistant's heading
+// badges and any card on the right. It comes from the configuration, and a card inside the box can set or change it while
+// it runs: it fires a `dash-header` event (bubbles, composed, cancelable) with the same keys in `detail`. So a card that
+// computes its content works out the header's live texts in the same go. The box answers with preventDefault(): when
+// dispatchEvent() returns true, there is no box around the card and it can show the texts itself.
+const STACK_CSS = `
+:host { display:block; }
+ha-card { display:flex; flex-direction:column; height:100%; box-sizing:border-box; overflow:hidden;
+  border:var(--dash-stack-border, var(--ha-card-border-width, 1px) solid var(--ha-card-border-color, var(--divider-color, #e0e0e0)));
+  box-shadow:var(--dash-stack-shadow, var(--ha-card-box-shadow, none));
+  background:var(--ha-card-background, var(--card-background-color, #fff));
+  -webkit-backdrop-filter:var(--ha-card-backdrop-filter, none); backdrop-filter:var(--ha-card-backdrop-filter, none); }
+.s, .hc { --ha-card-border-width:0px; --ha-card-box-shadow:none; --ha-card-background:transparent; --ha-card-border-radius:0px; --ha-card-backdrop-filter:none; }
+.s { flex:1 1 auto; min-width:0; } .s > * { display:block; height:100%; } .s > [hidden] { display:none; }
+.h { display:flex; align-items:center; gap:10px; min-height:32px; padding:var(--dash-stack-header-padding, 14px 16px 0); line-height:normal; }
+.h.end { padding-bottom:14px; }   /* a header without cards below it */
+.h[hidden] { display:none; }
+.l { display:flex; align-items:center; gap:10px; flex:1; min-width:min-content; }
+.l ha-icon { flex:none; display:flex; --mdc-icon-size:22px; color:var(--secondary-text-color); }
+.l.on ha-icon { color:var(--dash-on, var(--primary-color, #03a9f4)); }
+.l ha-icon[hidden] { display:none; }
+.n { font-size:18px; color:var(--primary-text-color); }
+.n2 { font-size:12px; color:var(--secondary-text-color); } .n2:empty { display:none; }
+.h.large ha-icon.li { --mdc-icon-size:46px; } .h.large .n { font-size:34px; font-weight:300; line-height:1; } .h.large .n2 { margin-top:4px; }
+.i { display:contents; }
+[data-i] { cursor:pointer; } .l[data-i]:focus-visible, .i [data-i]:focus-visible { outline:2px solid var(--primary-color, #03a9f4); outline-offset:2px; border-radius:4px; }
+.m { font-size:12px; color:var(--secondary-text-color); text-align:right; }
+.m.ic { display:inline-flex; align-items:center; gap:4px; } .m ha-icon { flex:none; display:flex; --mdc-icon-size:16px; }
+.m + .m { margin-left:12px; }
+.m[data-i] { transition:filter .15s, color .15s; }
+.p { display:inline-flex; flex:none; align-items:center; gap:4px; font-size:12px; padding:4px 10px; border-radius:999px; white-space:nowrap;
+  color:var(--primary-text-color); background:color-mix(in srgb, var(--primary-text-color, #888) 6%, transparent); }
+.p.c { color:color-mix(in srgb, var(--c) 65%, var(--primary-text-color)); background:color-mix(in srgb, var(--c) 17%, transparent); }
+.p.ic { padding-left:7px; } .p ha-icon { flex:none; display:flex; --mdc-icon-size:14px; }
+.p + .p, .b + .b { margin-left:-4px; } .p + .b { margin-left:4px; }
+.b { width:32px; height:32px; flex:none; border-radius:50%; display:flex; align-items:center; justify-content:center; color:var(--primary-text-color);
+  background:color-mix(in srgb, var(--primary-text-color, #888) 6%, transparent); }
+.b.on { --a:var(--c, var(--dash-on, var(--primary-color, #03a9f4))); color:var(--a); background:color-mix(in srgb, var(--a) 16%, transparent); }
+.b ha-icon { display:flex; --mdc-icon-size:18px; }
+.w { position:relative; width:44px; height:26px; flex:none; border-radius:999px; transition:background .2s;
+  background:color-mix(in srgb, var(--primary-text-color, #888) 14%, transparent); }
+.w::after { content:''; position:absolute; top:3px; left:3px; width:20px; height:20px; border-radius:50%; background:#cfcfcf; transition:left .2s, background .2s; }
+.w.on { background:var(--c, var(--dash-on, var(--primary-color, #03a9f4))); } .w.on::after { left:21px; background:#fff; }
+.g { display:flex; flex:none; max-width:100%; border-radius:9px; overflow:hidden; background:color-mix(in srgb, #000 25%, transparent); }
+.g span { padding:6px 11px; font-size:12px; white-space:nowrap; color:var(--primary-text-color); }
+.g span.on { background:var(--c, var(--primary-color, #03a9f4)); color:var(--text-primary-color, #fff); }
+.hc { min-width:0; max-width:100%; font-size:12px; color:var(--secondary-text-color); text-align:var(--dash-header-align, right);
+  --dash-header-align:right; --ha-heading-card-title-min-width:0px; }
+.hc > * { display:block; }
+/* badges, a card or a choice can be wide: they go below the name when both do not fit side by side */
+.h.wide { flex-wrap:wrap; justify-content:flex-end; row-gap:6px; } .h.wide .l { flex:1 0 auto; max-width:100%; }
+@media (hover:hover) {
+  .m[data-i]:hover { filter:brightness(1.4); color:var(--primary-text-color); }
+  .b[data-i]:hover { background:color-mix(in srgb, var(--primary-text-color, #888) 12%, transparent); }
+  .p[data-i]:hover { filter:brightness(1.2); }
+  .g span[data-i]:hover { background:color-mix(in srgb, var(--primary-text-color, #888) 6%, transparent); }
+}`;
+const HEADER_KEYS = ['name', 'secondary', 'icon', 'entity', 'text', 'items', 'badges', 'header_card'];
+const canTap = a => !!a && a.action !== 'none';
+// an item with an entity follows it: its state is the text and whether it is on, a tap toggles it or shows its details
+function liveItem(it, h) {
+  if (!it.entity) return it;
+  const press = ['button', 'switch'].includes(it.style);
+  return {text: press ? undefined : stateText(it.entity, h), active: ON.includes(h?.states?.[it.entity]?.state), tap_action: {action: press ? 'toggle' : 'more-info'}, ...it};
+}
+const stateText = (id, h) => { const s = h?.states?.[id]; return !s ? '–' : h.formatEntityState ? h.formatEntityState(s) : s.state; };
+const headEntities = d => [...watched(d), ...(d.items || []).map(it => it?.entity).filter(Boolean)];
+// one entry of the header's right side; `i` is where its action is found again on a click ("2", or "2.1" in a choice)
+function headerItem(it, i) {
+  const st = it.style || 'text', nav = it.tap_action?.action === 'navigate';
+  const attrs = (cls, x, at, role = 'button') => `class="${cls}${x.active ? ' on' : ''}"${x.color ? ` style="--c:${esc(x.color)}${st === 'text' ? ';color:var(--c)' : ''}"` : ''}`
+    + `${x.title ? ` title="${esc(x.title)}" aria-label="${esc(x.title)}"` : ''}${canTap(x.tap_action) ? ` data-i="${at}" role="${role}" tabindex="0"` : ''}`;
+  const icon = it.icon ? `<ha-icon icon="${esc(it.icon)}"></ha-icon>` : '', ic = icon ? ' ic' : '';
+  const text = [].concat(it.text ?? []).map(x => x && typeof x === 'object' ? `<span${x.color ? ` style="color:${esc(x.color)}"` : ''}>${esc(x.text)}</span>` : esc(x)).join('');
+  if (st === 'button') return `<span ${attrs('b', it, i)}>${icon}</span>`;
+  if (st === 'switch') return `<span ${attrs('w', it, i, 'switch')} aria-checked="${it.active ? 'true' : 'false'}"></span>`;
+  if (st === 'pill') return `<span ${attrs('p' + ic + (it.color ? ' c' : ''), it, i)}>${icon}${text}</span>`;
+  if (st === 'choice') return `<span class="g">${(it.options || []).map((o, k) => `<span ${attrs('o', o, `${i}.${k}`)}>${esc(o.text)}</span>`).join('')}</span>`;
+  // a text that leads somewhere else ends in an arrow
+  return `<span ${attrs('m' + ic, it, i)}>${icon}<span>${text}${nav ? ' <span style="position:relative;top:-.08em">›</span>' : ''}</span></span>`;
+}
 class DashStack extends HTMLElement {
-  static getStubConfig() { return {cards: [{type: 'markdown', content: 'A'}, {type: 'markdown', content: 'B'}]}; }
-  setConfig(c) { needCards(c, 'dash-stack'); this._c = c; this._el = null; if (this._h) this.hass = this._h; }
+  static getStubConfig() { return {name: 'My box', icon: 'mdi:home', cards: [{type: 'markdown', content: 'A'}, {type: 'markdown', content: 'B'}]}; }
+  // the visual editor: Home Assistant builds it from this list; the cards and the lists stay in the YAML editor
+  static getConfigForm() {
+    const text = name => ({name, selector: {text: {}}});
+    return {
+      schema: [
+        text('name'), text('secondary'),
+        {type: 'grid', name: '', schema: [
+          {name: 'icon', selector: {icon: {}}, context: {icon_entity: 'entity'}},
+          {name: 'size', selector: {select: {mode: 'dropdown', options: [{value: 'normal', label: t('normal')}, {value: 'large', label: t('large')}]}}}]},
+        {name: 'entity', selector: {entity: {}}},
+        {name: 'tap_action', selector: {ui_action: {default_action: 'more-info'}}},
+        {name: 'active', selector: {entity: {multiple: true}}},
+      ],
+      computeLabel: s => t('f_' + s.name),
+      computeHelper: s => s.name === 'entity' ? t('h_entity') : s.name === 'active' ? t('h_cards') : undefined,
+    };
+  }
+  constructor() {
+    super();
+    this.addEventListener('dash-header', ev => {
+      if (ev.composedPath()[0] === this) return;             // its own, meant for a box around this one
+      ev.stopPropagation(); ev.preventDefault();
+      this._live = ev.detail || null;
+      this._header();
+    });
+  }
+  setConfig(c) { needCards(c, 'dash-stack'); this._c = c; this._el = null; this._live = null; if (this._h) this.hass = this._h; }
+  _frame() {
+    const root = this.attachShadow({mode: 'open'});
+    root.innerHTML = `<style>${STACK_CSS}</style><ha-card><div class="h" hidden><div class="l"><ha-icon class="li"></ha-icon><div><div class="n"></div><div class="n2"></div></div></div><div class="i"></div></div><div class="s"></div></ha-card>`;
+    const tap = ev => {
+      const at = ev.target.closest?.('[data-i]')?.dataset.i;
+      if (at === undefined || (ev.type === 'keydown' && !['Enter', ' '].includes(ev.key))) return;
+      ev.preventDefault(); ev.stopPropagation();
+      const d = this._head, [i, k] = at.split('.');
+      const x = at === 'l' ? {tap_action: d.tap} : k === undefined ? d.items[i] : d.items[i].options[k];
+      this.dispatchEvent(new CustomEvent('hass-action', {bubbles: true, composed: true, detail: {action: 'tap', config: {entity: x.entity || d.entity, tap_action: x.tap_action}}}));
+    };
+    const h = root.querySelector('.h');
+    h.addEventListener('click', tap); h.addEventListener('keydown', tap);
+  }
   async _build() {
-    if (!this.shadowRoot) {
-      this.attachShadow({mode: 'open'}).innerHTML = `<style>
-        :host { display:block; }
-        ha-card { overflow:hidden; border:var(--dash-stack-border, var(--ha-card-border-width, 1px) solid var(--ha-card-border-color, var(--divider-color, #e0e0e0)));
-          box-shadow:var(--dash-stack-shadow, var(--ha-card-box-shadow, none));
-          background:var(--ha-card-background, var(--card-background-color, #fff));
-          -webkit-backdrop-filter:var(--ha-card-backdrop-filter, none); backdrop-filter:var(--ha-card-backdrop-filter, none); }
-        .s { --ha-card-border-width:0px; --ha-card-box-shadow:none; --ha-card-background:transparent; --ha-card-border-radius:0px; --ha-card-backdrop-filter:none; }
-        </style><ha-card><div class="s"></div></ha-card>`;
-    }
-    const hp = await helpers();
-    const el = hp.createCardElement({type: 'vertical-stack', cards: this._c.cards});
-    el.addEventListener('ll-rebuild', ev => { ev.stopPropagation(); this._el = null; this._build(); }, {once: true});
-    if (this._h) el.hass = this._h;
+    if (!this.shadowRoot) this._frame();
+    const hp = await helpers(), c = this._c;                 // read after the wait: the config may be a newer one by then
+    const make = cc => {
+      const el = hp.createCardElement(cc);
+      el.addEventListener('ll-rebuild', ev => { ev.stopPropagation(); this._el = null; this._build(); }, {once: true});
+      if (this._h) el.hass = this._h;
+      return el;
+    };
+    // a card with visibility conditions needs the stack, which evaluates them
+    const single = c.cards.length === 1 && !c.cards[0]?.visibility;
+    const el = make(single ? c.cards[0] : {type: 'vertical-stack', cards: c.cards});
+    // the badges are those of HA's heading card, drawn by a heading card without a heading
+    this._right = [c.badges?.length ? {type: 'heading', badges: c.badges} : null, c.header_card].filter(Boolean).map(make);
     this._el = el;
-    this.shadowRoot.querySelector('.s').replaceChildren(el);
+    const h = this.shadowRoot.querySelector('.h');
+    h.querySelectorAll('.hc').forEach(x => x.remove());
+    for (const x of this._right) { const d = document.createElement('div'); d.className = 'hc'; d.append(x); h.append(d); }
+    this._header();
+    this.shadowRoot.querySelector('.s').replaceChildren(...(c.cards.length ? [el] : []));
+  }
+  // draws the header; only what has changed is touched, so icons do not blink
+  _header() {
+    const h = this.shadowRoot?.querySelector('.h');
+    if (!h || !this._c) return;
+    const d = {...this._c, ...this._live};
+    h.hidden = !HEADER_KEYS.some(k => d[k] != null && d[k] !== '');
+    if (h.hidden) return;
+    const text = d.text ?? (d.entity && !d.items ? stateText(d.entity, this._h) : '');
+    const tap = d.tap_action || (d.entity ? {action: 'more-info'} : null);
+    const items = [...(text !== '' && [].concat(text).length ? [{text, tap_action: tap}] : []), ...(d.items || []).filter(Boolean).map(it => liveItem(it, this._h))];
+    this._head = {entity: d.entity, tap, items};
+    const l = h.querySelector('.l'), icon = l.querySelector('ha-icon'), lit = isLit(d, this._h);
+    const set = (el, k, v) => { if (v == null) el.removeAttribute(k); else if (el.getAttribute(k) !== v) el.setAttribute(k, v); };
+    icon.hidden = !d.icon;
+    set(icon, 'icon', d.icon || null);
+    set(icon, 'style', d.icon_color ? `color:${d.icon_color}` : lit && d.active_color ? `color:${d.active_color}` : null);
+    l.classList.toggle('on', lit);
+    for (const [k, v] of [['data-i', 'l'], ['role', 'button'], ['tabindex', '0']]) set(l, k, canTap(tap) ? v : null);
+    for (const [cls, v] of [['.n', d.name], ['.n2', d.secondary]]) {
+      const n = l.querySelector(cls), t = String(v ?? '');
+      if (n.textContent !== t) n.textContent = t;
+    }
+    h.classList.toggle('large', d.size === 'large');
+    h.classList.toggle('wide', !!this._right?.length || items.some(x => x.style === 'choice'));
+    h.classList.toggle('end', !this._c.cards.length);
+    const box = h.querySelector('.i'), html = items.map(headerItem);
+    html.forEach((x, i) => {
+      const old = box.children[i];
+      if (old?._html === x) return;
+      const t = document.createElement('template'); t.innerHTML = x;
+      const el = t.content.firstElementChild; el._html = x;
+      if (old) old.replaceWith(el); else box.append(el);
+    });
+    while (box.children.length > html.length) box.lastElementChild.remove();
   }
   set hass(h) {
+    const old = this._seen;
     this._h = h;
     if (!this._c) return;
     if (!this._el) {
@@ -518,8 +687,16 @@ class DashStack extends HTMLElement {
       return;
     }
     this._el.hass = h;
+    for (const x of this._right) x.hass = h;
+    // the header itself shows few states: draw it again only when one of them is new
+    this._seen = headEntities({...this._c, ...this._live}).map(id => h?.states?.[id]);
+    if (!old || old.length !== this._seen.length || old.some((x, i) => x !== this._seen[i])) this._header();
   }
-  getCardSize() { return this._el?.getCardSize ? this._el.getCardSize() : (this._c?.cards.length || 1); }
+  getCardSize() {
+    const n = this._el?.getCardSize ? this._el.getCardSize() : (this._c?.cards.length || 1);
+    if (!this._c || !HEADER_KEYS.some(k => this._c[k] != null)) return n;
+    return n?.then ? n.then(x => x + 1) : n + 1;
+  }
 }
 
 // --- custom:dash-heading: a section header as a solid bar (stays readable on busy backgrounds). Same keys as HA's
@@ -557,6 +734,6 @@ window.customCards = window.customCards || [];
 for (const c of [
   {type: 'dash-popup', name: 'Dash pop-up', description: 'A pop-up, opened from any view of the dashboard by its #hash.'},
   {type: 'dash-row', name: 'Dash row', description: 'Cards side by side, equally tall; stacked on narrow screens.'},
-  {type: 'dash-stack', name: 'Dash stack', description: 'Several cards inside one card frame.'},
+  {type: 'dash-stack', name: 'Dash stack', description: 'A box: several cards in one frame, with an optional header.'},
   {type: 'dash-heading', name: 'Dash heading', description: 'A section header bar that stays readable on busy backgrounds.'},
 ]) if (!window.customCards.some(x => x.type === c.type)) window.customCards.push(c);

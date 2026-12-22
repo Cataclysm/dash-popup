@@ -5,7 +5,8 @@ Pop-ups for Home Assistant dashboards that open from a URL hash, plus three smal
 - **`custom:dash-popup`**: a pop-up made of ordinary cards. Any view of the dashboard opens it by navigating to its
   `#hash`. Pop-ups can open other pop-ups; closing one returns to the one before.
 - **`custom:dash-row`**: cards side by side, all as tall as the tallest, stacked on narrow screens.
-- **`custom:dash-stack`**: several cards in one card frame.
+- **`custom:dash-stack`**: a box: cards in one frame, with an optional header (icon, name, and live texts, pills, buttons
+  or switches at the right).
 - **`custom:dash-heading`**: a section header bar that stays readable on busy backgrounds.
 
 No other custom cards are needed. One JavaScript file, no build step, no dependencies.
@@ -155,14 +156,82 @@ Unlike the grid card, the cards stretch to the same height, and the row becomes 
 
 ```yaml
 type: custom:dash-stack
+name: Living room
+icon: mdi:sofa
+entity: sensor.living_room_temperature
 cards:
   - type: entities
-    entities: [sensor.temperature]
+    entities: [sensor.living_room_humidity]
   - type: history-graph
-    entities: [sensor.temperature]
+    entities: [sensor.living_room_temperature]
 ```
 
-One frame around all cards; the inner cards lose their own border, shadow and background.
+![Four boxes: a temperature, a robot vacuum with two buttons, doors with two pills, lights with a switch](images/boxes.png)
+
+One frame around all cards; the inner cards lose their own border, shadow and background. Without header options the box
+is only the frame. The visual editor covers the simple header options.
+
+| Option | Description |
+|---|---|
+| `cards` | The cards in the box (required, may be an empty list). |
+| `name`, `secondary` | Header text and a small second line under it. |
+| `icon`, `icon_color` | Header icon. |
+| `size` | `large` for a big icon and name, for example a temperature. |
+| `entity` | Its state shows at the right, and a tap on the header opens its details. |
+| `text` | Text at the right instead of the entity's state (`""` for none): a string, `{text, color}`, or a list of both. |
+| `tap_action` | A [tap action](https://www.home-assistant.io/dashboards/actions/) for icon, name and `text`. |
+| `items` | More at the right, see below. |
+| `badges` | Badges as in Home Assistant's [heading card](https://www.home-assistant.io/dashboards/heading/). |
+| `header_card` | Any card at the right, shown without a frame. |
+| `active`, `active_color` | Entity ids: the icon is highlighted while one of them is on (the header entity does so too). |
+
+`items` is a list. `style` is `text` (default), `pill`, `button`, `switch` or `choice`:
+
+```yaml
+items:
+  - text: Details
+    tap_action: { action: navigate, navigation_path: "#living-room" }   # a text that navigates ends in ›
+  - style: pill
+    icon: mdi:window-open-variant
+    entity: binary_sensor.living_room_window
+    color: orange
+  - style: switch
+    entity: light.living_room
+  - style: button
+    icon: mdi:power
+    title: Everything off
+    tap_action:
+      action: perform-action
+      perform_action: script.all_off
+      confirmation: { text: Switch everything off? }
+```
+
+| Item option | Description |
+|---|---|
+| `entity` | The item follows it: state as text, `active` while it is on. A tap toggles it (`button`, `switch`) or opens its details. |
+| `text`, `icon`, `color` | As for the header. |
+| `active` | A button or option is highlighted, a switch is on. |
+| `title` | Tooltip, and the label for screen readers. Give one to every button and switch. |
+| `tap_action` | What a tap does. |
+| `options` | For `choice`: the options side by side, each with `text`, `active`, `tap_action`. |
+
+#### Live headers from a card
+
+A card inside the box can set the header while it runs, for example to show a count it works out anyway. It fires a
+`dash-header` event with the options above in `detail` (all except `cards`, `badges` and `header_card`); they win over
+the box's own. Each event replaces the one before.
+
+```js
+const boxed = !this.dispatchEvent(new CustomEvent('dash-header', {
+  bubbles: true, composed: true, cancelable: true,
+  detail: {text: '3 of 5 online', icon_color: 'var(--error-color)'},
+}));
+// boxed: a box shows it. Otherwise there is no box around this card, and it can draw a header of its own
+```
+
+[Waste Calendar Card](https://github.com/Cataclysm/waste-calendar-card) and
+[Power and Meter Cards](https://github.com/Cataclysm/power-meter-cards) do this from version 1.1.0: put one in a
+`dash-stack` and the box shows its header.
 
 ### dash-heading
 
@@ -184,10 +253,11 @@ All variables are optional; set them in your theme.
 | `dash-pop-width` | `760px` | Pop-up width on desktop |
 | `dash-pop-radius` | `24px` | Pop-up corner radius on desktop |
 | `dash-card-solid` | `card-background-color` | Card background inside pop-ups (cards in pop-ups are never transparent) |
-| `dash-on` | `primary-color` | Header icon and toggle when the entity is on |
+| `dash-on` | `primary-color` | Header icons, buttons and switches that are on |
 | `dash-row-gap` | `12px` | Gap between cards in `dash-row` |
 | `dash-stack-border` | the card border | Frame of `dash-stack` |
 | `dash-stack-shadow` | `ha-card-box-shadow` | Shadow of `dash-stack` |
+| `dash-stack-header-padding` | `14px 16px 0` | Space around the header of `dash-stack` |
 | `dash-heading-accent` | `primary-color` | Accent stripe and tint of `dash-heading` |
 | `dash-heading-background` | accent tint over the card colour | Full background of `dash-heading` |
 | `dash-heading-shadow` | `0 4px 14px rgba(0,0,0,.2)` | Drop shadow of `dash-heading` |

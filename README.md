@@ -31,6 +31,7 @@ Assistant's default dark colours. They are not screenshots of a real Home Assist
 - Header texts follow Home Assistant's language: English and German are built in, other languages use English. State
   texts come from Home Assistant and are translated as usual.
 
+<!-- ha-marketplace:exclude-start -->
 ## Installation
 
 ### Marketplace (Home Assistant 2026.11 and later)
@@ -57,6 +58,7 @@ install **Dash Pop-up** and reload the browser.
 1. Copy `dash-popup.js` to `/config/www/dash-popup.js`.
 2. Settings → Dashboards → ⋮ → **Resources** → add `/local/dash-popup.js` as **JavaScript module**.
 3. Reload the browser.
+<!-- ha-marketplace:exclude-end -->
 
 ## Usage
 

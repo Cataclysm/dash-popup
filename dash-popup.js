@@ -1,0 +1,538 @@
+// dash-popup: URL-hash pop-ups for Home Assistant dashboards, plus three layout cards (dash-row, dash-stack, dash-heading).
+// https://github.com/Cataclysm/dash-popup · MIT licence
+//
+// A pop-up is a card of type `custom:dash-popup` anywhere in the dashboard's configuration (a hidden view is a good
+// place): {hash, name, icon?, entity?, aliases?, cards}. Any view of the same dashboard opens it by putting its hash into
+// the URL: a `navigate` tap action to '#hash', HA's own navigation, or `window.dashPopup.open('#hash')`.
+//
+// Back behaviour: a pop-up opened from another pop-up is one history step on top of it, so closing it (button, Esc,
+// click beside it, browser back) returns to the pop-up before. Closing the first pop-up removes the hash.
+//
+// The overlay lives in <home-assistant>'s shadow root, so card events (more-info, notifications) reach HA as usual.
+// Cards are created with HA's card helpers inside a vertical stack.
+//
+// Where the configuration comes from: the dashboard's live config, read from HA's panel element (immediate, follows edits
+// without a reload). That element is internal to HA's frontend; if a future HA release moves it, the pop-ups read the
+// same config through HA's public WebSocket command `lovelace/config` instead. If neither works, a single console
+// warning says so, `dashPopup.open()` returns false (so callers can fall back) and nothing else on the page changes.
+//
+// Phones: below 640 px the pop-up is a bottom sheet (safe areas, dynamic viewport height, swipe down on its header to
+// close).
+
+const VERSION = '1.0.0';
+const TAG = 'dash-popup';
+const P = globalThis.__dashPopup || (globalThis.__dashPopup = {});
+
+// --- texts --------------------------------------------------------------------------------------------------------------
+const TEXT = {
+  en: {details: 'Details', toggle: 'On/off', back: 'Back', backTo: 'Back to {name}', close: 'Close',
+       noHash: 'dash-popup: "hash" is required', noCards: '{card}: "cards" must be a list of cards',
+       noHelpers: 'This pop-up cannot be shown: Home Assistant\'s card helpers are not available.',
+       failed: 'This pop-up cannot be shown: {error}'},
+  de: {details: 'Details', toggle: 'Ein/Aus', back: 'Zurück', backTo: 'Zurück zu {name}', close: 'Schließen',
+       noHash: 'dash-popup: „hash“ fehlt', noCards: '{card}: „cards“ muss eine Liste von Karten sein',
+       noHelpers: 'Dieses Pop-up kann nicht angezeigt werden: Die Karten-Hilfsfunktionen von Home Assistant fehlen.',
+       failed: 'Dieses Pop-up kann nicht angezeigt werden: {error}'},
+};
+function lang() {
+  const l = hass()?.locale?.language || hass()?.language || document.documentElement.lang || navigator.language || 'en';
+  return String(l).toLowerCase().split(/[-_]/)[0];
+}
+function t(key, vars = {}) {
+  const s = (TEXT[lang()] || TEXT.en)[key] ?? TEXT.en[key];
+  return s.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? ''));
+}
+
+const warned = new Set();
+function warn(key, ...args) {
+  if (warned.has(key)) return;
+  warned.add(key);
+  console.warn(`${TAG} ${VERSION}:`, ...args);
+}
+
+const CSS = `
+:host { position:fixed; inset:0; z-index:7; pointer-events:none; }
+/* scrim like HA's dialogs (the same variables; HA's default is brightness(68%), no blur) */
+.scrim { position:absolute; inset:0; background-color:var(--mdc-dialog-scrim-color, transparent);
+         backdrop-filter:var(--ha-dialog-scrim-backdrop-filter, var(--dialog-backdrop-filter, brightness(68%)));
+         -webkit-backdrop-filter:var(--ha-dialog-scrim-backdrop-filter, var(--dialog-backdrop-filter, brightness(68%)));
+         opacity:0; transition:opacity .18s ease; pointer-events:none; touch-action:none; }
+.sheet { position:absolute; left:50%; top:4vh; width:min(var(--dash-pop-width, 760px), calc(100vw - 32px)); max-height:92vh; max-height:92dvh; overscroll-behavior:contain; transform:translate(-50%, 0) scale(.92); transform-origin:50% 40%;
+         display:flex; flex-direction:column; opacity:0; transition:opacity .2s cubic-bezier(0,0,.2,1), transform .2s cubic-bezier(0,0,.2,1);
+         background:var(--dash-pop-bg, var(--primary-background-color, #111)); color:var(--primary-text-color);
+         border:1px solid var(--ha-card-border-color, rgba(127,127,127,.2)); border-radius:var(--dash-pop-radius, 24px);
+         box-shadow:0 18px 60px rgba(0,0,0,.55); pointer-events:none; overflow:hidden; box-sizing:border-box;
+         --ha-card-background:var(--dash-card-solid, var(--card-background-color, #1c1c1c)); --ha-card-backdrop-filter:none; }   /* cards in a pop-up stay solid */
+:host(.open) .scrim { opacity:1; pointer-events:auto; }
+:host(.open) .sheet { pointer-events:auto; }
+:host(:not(.open)) { visibility:hidden; transition:visibility 0s .34s; }   /* closed: nothing of it may catch a click */
+:host(.open) .sheet { opacity:1; transform:translate(-50%, 0) scale(1); }
+/* desktop: like HA's own dialogs, grow from 92 % + fade in, shrink back + fade out (faster) */
+@media (min-width:641px) {
+  :host(:not(.open)) .sheet { transition:opacity .15s cubic-bezier(.4,0,1,1), transform .15s cubic-bezier(.4,0,1,1); }
+}
+.hd { display:flex; align-items:center; gap:12px; padding:14px 14px 12px 16px; flex:none; position:relative; }
+.grab { display:none; }
+.ic { width:42px; height:42px; border-radius:50%; flex:none; display:flex; align-items:center; justify-content:center;
+      background:rgba(127,127,127,.12); color:var(--secondary-text-color); cursor:default; }
+.ic.ent { cursor:pointer; }
+.ic.on { background:color-mix(in srgb, var(--dash-on, var(--primary-color, #03a9f4)) 18%, transparent); color:var(--dash-on, var(--primary-color, #03a9f4)); }
+.ic ha-icon { --mdc-icon-size:22px; }
+.tt { flex:1; min-width:0; }
+.tt .n { font-size:20px; line-height:1.2; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.tt .s { font-size:12px; color:var(--secondary-text-color); margin-top:1px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.tg { position:relative; width:44px; height:26px; border-radius:999px; background:rgba(127,127,127,.3); cursor:pointer; flex:none; transition:background .2s; }
+.tg::after { content:''; position:absolute; top:3px; left:3px; width:20px; height:20px; border-radius:50%; background:#cfcfcf; transition:left .2s, background .2s; }
+.tg.on { background:var(--dash-on, var(--primary-color, #03a9f4)); } .tg.on::after { left:21px; background:#fff; }
+.tg.na { opacity:.35; pointer-events:none; }
+.x { width:40px; height:40px; border-radius:50%; flex:none; display:flex; align-items:center; justify-content:center; cursor:pointer;
+     background:rgba(127,127,127,.12); color:var(--primary-text-color); }
+.x:active { background:rgba(127,127,127,.24); }
+@media (hover:hover) { .x:hover { background:rgba(127,127,127,.24); } .bk:hover { color:var(--primary-text-color); } }
+.x ha-icon { --mdc-icon-size:22px; }
+.bk { font-size:12px; color:var(--secondary-text-color); padding:0 4px; white-space:nowrap; cursor:pointer; }
+.bd { overflow:auto; overscroll-behavior:contain; -webkit-overflow-scrolling:touch; padding:0 14px 16px; flex:1; --vertical-stack-card-gap:12px; }
+.bd > * { display:block; }
+.bd.fade { animation:fade .16s ease; }
+@keyframes fade { from { opacity:.25; } to { opacity:1; } }
+.miss { padding:24px 16px 28px; color:var(--secondary-text-color); font-size:14px; }
+@media (max-width:640px) {
+  /* bottom sheet; dvh follows the mobile browser's collapsing toolbars, vh is the fallback */
+  .sheet { left:0; right:0; top:auto; bottom:0; width:100%; max-height:calc(100vh - 24px); max-height:calc(100dvh - 24px - env(safe-area-inset-top));
+           border-radius:22px 22px 0 0; border-bottom:none;
+           padding:0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+  /* slides in from below the screen edge (decelerating), leaves faster (accelerating) */
+  .sheet { transform:translateY(100%); opacity:1; transition:transform .34s cubic-bezier(.2,.9,.25,1); }
+  :host(.open) .sheet { transform:translateY(0); }
+  :host(:not(.open)) .sheet { transition:transform .26s cubic-bezier(.5,0,.9,.6); }
+  .scrim { transition:opacity .3s ease; }
+  .sheet.drag { transition:none; }
+  .hd { padding:18px 10px 10px 14px; gap:10px; touch-action:none; }   /* the header is the drag handle: no page scroll from it */
+  .grab { display:block; position:absolute; top:7px; left:50%; width:36px; height:4px; margin-left:-18px; border-radius:2px; background:rgba(127,127,127,.4); }
+  .x { width:44px; height:44px; }                       /* touch targets */
+  .bk { padding:12px 4px; }
+  .tt .n { font-size:18px; }
+  .bd { padding:0 10px 14px; }
+}
+@media (prefers-reduced-motion:reduce) { .sheet, .scrim, :host(:not(.open)) .sheet { transition:none !important; } .bd.fade { animation:none; } }`;
+
+let haEl = null;
+const ha = () => (haEl && haEl.isConnected) ? haEl : (haEl = document.querySelector('home-assistant'));
+const hass = () => ha()?.hass;
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+const fire = () => window.dispatchEvent(new CustomEvent('location-changed', {detail: {replace: false}}));
+const norm = h => { h = String(h ?? '').trim(); return !h ? '' : h.startsWith('#') ? h : '#' + h; };
+
+// --- registry: every custom:dash-popup card of the current dashboard ------------------------------------------------
+// 1st source: the live config on HA's panel element (internal, but immediate and follows edits)
+function panelConfig() {
+  const main = ha()?.shadowRoot?.querySelector('home-assistant-main');
+  const panel = main?.shadowRoot?.querySelector('ha-drawer partial-panel-resolver ha-panel-lovelace')
+             || main?.shadowRoot?.querySelector('partial-panel-resolver ha-panel-lovelace');
+  return panel?.lovelace?.config || null;
+}
+// 2nd source: HA's public WebSocket command, per dashboard (url_path null = the default dashboard 'lovelace')
+const ws = {key: undefined, conf: null, busy: false, sub: false};
+const dashKey = () => location.pathname.split('/')[1] || '';
+function fetchConfig() {
+  const key = dashKey(), h = hass();
+  if (ws.busy || ws.key === key || !h?.callWS) return;
+  ws.busy = true;
+  if (!ws.sub && h.connection?.subscribeEvents) {
+    ws.sub = true;   // dashboard saved in the editor: read it again on the next use
+    h.connection.subscribeEvents(() => { ws.key = undefined; }, 'lovelace_updated').catch(() => { ws.sub = false; });
+  }
+  h.callWS({type: 'lovelace/config', url_path: key === 'lovelace' ? null : key})
+    .then(conf => { ws.key = key; ws.conf = conf; regConf = null; },
+          err => { ws.key = key; ws.conf = null; warn('ws:' + key, 'could not read the dashboard configuration:', err?.message || err); })
+    .finally(() => { ws.busy = false; adopt(); });
+}
+let regConf = null, REG = null;
+function collect(o, out) {
+  if (Array.isArray(o)) { for (const x of o) collect(x, out); return; }
+  if (!o || typeof o !== 'object') return;
+  if (o.type === 'custom:dash-popup' && o.hash) {
+    out[norm(o.hash)] = o;
+    for (const a of [].concat(o.aliases || [])) out[norm(a)] = o;
+    return;
+  }
+  for (const k in o) if (typeof o[k] === 'object') collect(o[k], out);
+}
+// the pop-ups of the current dashboard, or null while (or if) its configuration can't be read
+function registry() {
+  let conf = panelConfig();
+  if (!conf) {
+    if (ws.key === dashKey()) conf = ws.conf;
+    else if (curHash() || P.wantConfig) fetchConfig();   // only on a dashboard that is asked for a pop-up
+  }
+  if (!conf) return null;
+  if (conf !== regConf) { regConf = conf; REG = {}; collect(conf.views || [], REG); built.clear(); }
+  return REG;
+}
+// the configuration arrived after the URL already had a pop-up hash: open it now
+function adopt() {
+  const reg = registry(), h = curHash();
+  if (reg && reg[h] && !trail.length) { trail = [{hash: h, pushed: false}]; render(); }
+}
+
+// --- history trail: the pop-ups stacked on top of each other in this tab ------------------------------------------
+// entries {hash, pushed}: pushed = this pop-up was one history step on top of the previous URL (so back() closes it)
+let trail = [];
+const curHash = () => { try { return decodeURIComponent(location.hash || ''); } catch { return location.hash || ''; } };
+
+function onNav(ev) {
+  const reg = registry(), h = curHash(), def = reg && reg[h];
+  const top = trail[trail.length - 1];
+  if (ev.type === 'popstate') {
+    if (!def) trail = [];
+    else if (trail.length > 1 && trail[trail.length - 2].hash === h) trail.pop();
+    else if (!top || top.hash !== h) trail = [{hash: h, pushed: false}];
+  } else {
+    if (!def) trail = [];
+    else if (top && top.hash === h) { /* same pop-up, e.g. our own replace */ }
+    else if (ev.detail && ev.detail.replace) { if (top) top.hash = h; else trail = [{hash: h, pushed: false}]; }
+    else trail.push({hash: h, pushed: true});
+  }
+  render();
+}
+
+function close() {
+  const top = trail[trail.length - 1];
+  if (top && top.pushed) { history.back(); return; }
+  trail = [];
+  history.replaceState(history.state, '', location.pathname + location.search);
+  fire();
+}
+
+// --- overlay ----------------------------------------------------------------------------------------------------------
+// hass is polled while a pop-up is open (4x per second): HA replaces the hass object on every state batch, and a
+// timer instead of a per-frame loop lets phones idle between updates
+const PUMP_MS = 250;
+let host = null, root = null, shown = null, stack = null, lastHass = null, raf = 0, building = 0, scrollLock = '';
+// built pop-ups are kept (most recently used first) so reopening one is instant
+const built = new Map(), KEEP = 8;
+function mount() {
+  if (host && host.isConnected) return true;
+  const parent = ha()?.shadowRoot;
+  if (!parent) { warn('mount', 'the <home-assistant> element was not found; pop-ups cannot be shown.'); return false; }
+  host = document.createElement('dash-popup-host');
+  root = host.attachShadow({mode: 'open'});
+  root.innerHTML = `<style>${CSS}</style><div class="scrim"></div><div class="sheet" role="dialog" aria-modal="true"><div class="hd"></div><div class="bd"></div></div>`;
+  root.querySelector('.scrim').addEventListener('click', close);
+  root.querySelector('.hd').addEventListener('click', ev => {
+    const a = ev.target.closest('[data-a]'); if (!a) return;
+    const def = shown && REG && REG[shown], h = hass();
+    if (a.dataset.a === 'close') close();
+    else if (a.dataset.a === 'info' && def?.entity) host.dispatchEvent(new CustomEvent('hass-more-info', {bubbles: true, composed: true, detail: {entityId: def.entity}}));
+    else if (a.dataset.a === 'toggle' && def?.entity && h) h.callService('homeassistant', 'toggle', {entity_id: def.entity});
+  });
+  swipe(root.querySelector('.sheet'), root.querySelector('.hd'));
+  parent.appendChild(host);
+  return true;
+}
+
+// bottom sheet (phones): drag the header down to close; a short or slow drag snaps back.
+// Touch events, not pointer events: the browser fires pointercancel as soon as it decides a touch is a scroll or
+// pull-to-refresh. Touch events keep coming in that case, and preventDefault on touchmove keeps the page still.
+function swipe(sheet, handle) {
+  let y0 = 0, t0 = 0, dy = 0, on = false;
+  const phone = () => matchMedia('(max-width:640px)').matches;
+  handle.addEventListener('touchstart', ev => {
+    if (!phone() || ev.touches.length !== 1 || ev.target.closest('[data-a]')) return;
+    on = true; y0 = ev.touches[0].clientY; t0 = ev.timeStamp; dy = 0;
+    sheet.classList.add('drag');
+  }, {passive: true});
+  handle.addEventListener('touchmove', ev => {
+    if (!on) return;
+    if (ev.cancelable) ev.preventDefault();
+    dy = Math.max(0, ev.touches[0].clientY - y0);
+    sheet.style.transform = `translateY(${dy}px)`;
+  }, {passive: false});
+  const end = ev => {
+    if (!on) return;
+    on = false; sheet.classList.remove('drag'); sheet.style.transform = '';
+    const v = dy / Math.max(1, ev.timeStamp - t0);            // px/ms
+    if (ev.type === 'touchend' && (dy > sheet.offsetHeight * 0.25 || (dy > 40 && v > 0.5))) close();
+  };
+  handle.addEventListener('touchend', end);
+  handle.addEventListener('touchcancel', end);
+}
+
+const ON = ['on', 'open', 'heat', 'cool', 'heat_cool', 'playing', 'cleaning', 'home'];
+function header(def) {
+  const h = hass(), s = def.entity && h?.states?.[def.entity];
+  const live = s && !['unavailable', 'unknown'].includes(s.state), on = s && ON.includes(s.state);
+  const sub = s ? (h.formatEntityState ? h.formatEntityState(s) : s.state) : '';   // HA's own, translated state text
+  const canToggle = s && /^(switch|light|fan|input_boolean|automation)\./.test(def.entity);
+  const prev = trail.length > 1 ? REG[trail[trail.length - 2].hash] : null;
+  return `<div class="grab"></div><div class="ic ${s ? 'ent' : ''} ${on ? 'on' : ''}" ${s ? `data-a="info" title="${esc(t('details'))}"` : ''}><ha-icon icon="${esc(def.icon || 'mdi:dock-window')}"></ha-icon></div>
+    <div class="tt"><div class="n">${esc(def.name || '')}</div>${sub ? `<div class="s">${esc(sub)}</div>` : ''}</div>
+    ${canToggle ? `<div class="tg ${on ? 'on' : ''} ${live ? '' : 'na'}" data-a="toggle" role="switch" aria-checked="${on ? 'true' : 'false'}" title="${esc(t('toggle'))}"></div>` : ''}
+    ${prev ? `<span class="bk" data-a="close" title="${esc(t('back'))}">‹ ${esc(prev.name)}</span>` : ''}
+    <div class="x" data-a="close" role="button" title="${esc(prev ? t('backTo', {name: prev.name || ''}) : t('close'))}"><ha-icon icon="${prev ? 'mdi:arrow-left' : 'mdi:close'}"></ha-icon></div>`;
+}
+
+function pump() {
+  raf = 0;
+  if (!shown) return;
+  const h = hass();
+  if (h && h !== lastHass) {
+    const def = REG && REG[shown], prev = lastHass;
+    if (!def) { raf = setTimeout(pump, PUMP_MS); return; }
+    lastHass = h;
+    if (stack) stack.hass = h;
+    if (def.entity && (!prev || prev.states[def.entity] !== h.states[def.entity])) root.querySelector('.hd').innerHTML = header(def);
+  }
+  raf = setTimeout(pump, PUMP_MS);
+}
+
+function message(text) {
+  const d = document.createElement('div');
+  d.className = 'miss'; d.textContent = text;
+  return d;
+}
+
+async function build(def) {
+  if (typeof window.loadCardHelpers !== 'function') { warn('helpers', 'window.loadCardHelpers is missing.'); return message(t('noHelpers')); }
+  try {
+    const helpers = await window.loadCardHelpers();
+    return helpers.createCardElement({type: 'vertical-stack', cards: Array.isArray(def.cards) ? def.cards : []});
+  } catch (err) {
+    warn('build:' + def.hash, `pop-up ${def.hash} could not be built:`, err);
+    return message(t('failed', {error: err?.message || err}));
+  }
+}
+
+async function render() {
+  const reg = registry();
+  const top = trail[trail.length - 1];
+  const def = top && reg && reg[top.hash];
+  if (!def) { hide(); return; }
+  if (!mount()) return;
+  if (shown && reg[shown] === def) { root.querySelector('.hd').innerHTML = header(def); return; }
+  const id = ++building;
+  let el = built.get(def);
+  if (!el) {
+    el = await build(def);
+    if (id !== building) return;
+    if (el.classList.contains('miss')) el._failed = true;
+  }
+  built.delete(def);
+  if (!el._failed) { built.set(def, el); for (const k of built.keys()) { if (built.size <= KEEP) break; built.delete(k); } }
+  el.hass = hass();
+  const bd = root.querySelector('.bd');
+  bd.replaceChildren(el);
+  bd.scrollTop = 0;
+  if (shown) { bd.classList.remove('fade'); void bd.offsetWidth; bd.classList.add('fade'); }
+  shown = top.hash; stack = el; lastHass = hass();
+  root.querySelector('.hd').innerHTML = header(def);
+  root.querySelector('.sheet').setAttribute('aria-label', def.name || '');
+  if (!host.classList.contains('open')) {
+    scrollLock = document.documentElement.style.overflow;
+    document.documentElement.style.overflow = 'hidden';
+    // start the slide-in only after the new content had a frame to lay out and paint
+    void host.offsetWidth;
+    requestAnimationFrame(() => requestAnimationFrame(() => { if (shown) host.classList.add('open'); }));
+  }
+  if (!raf) raf = setTimeout(pump, PUMP_MS);
+}
+
+function hide() {
+  building++;
+  if (!shown) return;
+  shown = null; stack = null; lastHass = null;
+  if (raf) { clearTimeout(raf); raf = 0; }
+  document.documentElement.style.overflow = scrollLock;
+  const r = root;
+  host.classList.remove('open');
+  setTimeout(() => { if (!shown) r.querySelector('.bd').replaceChildren(); }, 380);   // after the exit animation
+}
+
+// --- public API ---------------------------------------------------------------------------------------------------------
+// dashPopup.open('#hash') -> true when the pop-up exists (or the dashboard is still loading), false when it doesn't exist
+// or the dashboard's configuration can't be read; a caller can then fall back (e.g. to more-info)
+if (!window.dashPopup) window.dashPopup = {
+  version: VERSION,
+  has: h => !!(registry() || {})[norm(h)],
+  open(h) {
+    h = norm(h);
+    P.wantConfig = true;
+    const reg = registry();
+    if (reg ? !reg[h] : P.gaveUp || ws.key === dashKey()) return false;
+    history.pushState(history.state, '', location.pathname + location.search + h);
+    fire();
+    return true;
+  },
+  close,
+};
+
+if (!P.wired) {
+  P.wired = true;
+  window.addEventListener('location-changed', onNav);
+  window.addEventListener('popstate', onNav);
+  // Esc closes the pop-up, unless it belongs to a dialog opened on top of it (more-info, confirm)
+  window.addEventListener('keydown', ev => {
+    if (ev.key !== 'Escape' || !shown || ev.defaultPrevented) return;
+    if (ev.composedPath().some(n => n.tagName && /DIALOG/.test(n.tagName))) return;
+    close();
+  });
+  // a URL that already carries a pop-up hash (reload, link): open it once the dashboard is there (up to 20 s)
+  let tries = 0;
+  const boot = () => {
+    if (registry()) { adopt(); return; }
+    if (++tries < 80) { setTimeout(boot, 250); return; }
+    P.gaveUp = true;
+    if (curHash()) warn('boot', 'the dashboard configuration could not be read; pop-ups cannot be opened.');
+  };
+  boot();
+  console.info(`%c ${TAG.toUpperCase()} %c ${VERSION} `, 'background:#555;color:#fff;border-radius:3px 0 0 3px', 'background:#03a9f4;color:#fff;border-radius:0 3px 3px 0');
+}
+
+// --- shared bits of the layout cards ------------------------------------------------------------------------------------
+async function helpers() {
+  if (typeof window.loadCardHelpers !== 'function') throw new Error('window.loadCardHelpers is missing');
+  return window.loadCardHelpers();
+}
+function needCards(c, card) {
+  if (!c || !Array.isArray(c.cards)) throw new Error(t('noCards', {card}));
+}
+
+// --- custom:dash-popup: the definition. On a view it is a small index entry that opens its pop-up ----------------------
+class DashPopupCard extends HTMLElement {
+  static getStubConfig() { return {hash: '#my-popup', name: 'My pop-up', icon: 'mdi:dock-window', cards: [{type: 'markdown', content: 'Hello'}]}; }
+  setConfig(c) {
+    if (!c || !norm(c.hash)) throw new Error(t('noHash'));
+    if (c.cards !== undefined) needCards(c, 'dash-popup');
+    this._c = c; this._r = false;
+  }
+  set hass(h) {
+    if (this._r) return; this._r = true;
+    const c = this._c, hash = norm(c.hash), aliases = [].concat(c.aliases || []).map(norm);
+    this.innerHTML = `<ha-card style="display:flex;align-items:center;gap:12px;padding:10px 14px;cursor:pointer">
+      <ha-icon icon="${esc(c.icon || 'mdi:dock-window')}" style="color:var(--secondary-text-color)"></ha-icon>
+      <div style="min-width:0"><div style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(c.name || hash)}</div>
+      <div style="font-size:12px;color:var(--secondary-text-color)">${esc(hash)}${aliases.length ? ' · ' + esc(aliases.join(' ')) : ''}</div></div></ha-card>`;
+    this.onclick = () => window.dashPopup.open(hash);
+  }
+  getCardSize() { return 1; }
+  getGridOptions() { return {columns: 6, rows: 1}; }
+}
+
+// --- custom:dash-row: cards side by side, all as tall as the tallest; stacked when the row is narrower than
+// cards x min (px). {type: custom:dash-row, min: 260, cards: [...]}. HA's grid card keeps its column count on phones
+// and does not stretch its cards.
+class DashRow extends HTMLElement {
+  static getStubConfig() { return {min: 260, cards: [{type: 'markdown', content: 'A'}, {type: 'markdown', content: 'B'}]}; }
+  setConfig(c) { needCards(c, 'dash-row'); this._c = c; this._els = null; if (this._h) this.hass = this._h; }
+  _watch() { if (!this._ro && typeof ResizeObserver === 'function') { this._ro = new ResizeObserver(() => this._fit()); this._ro.observe(this); } }
+  async _build() {
+    const c = this._c;
+    if (!this.shadowRoot) {
+      this.attachShadow({mode: 'open'}).innerHTML = `<style>
+        :host { display:block; } .r { display:grid; gap:var(--dash-row-gap, 12px); align-items:stretch; }
+        .r > * { display:block; min-width:0; height:100%; }</style><div class="r"></div>`;
+    }
+    if (this.isConnected) this._watch();
+    const hp = await helpers();
+    this._els = c.cards.map(cc => {
+      const el = hp.createCardElement(cc);
+      el.addEventListener('ll-rebuild', ev => { ev.stopPropagation(); this._els = null; this._build(); }, {once: true});
+      if (this._h) el.hass = this._h;
+      return el;
+    });
+    this.shadowRoot.querySelector('.r').replaceChildren(...this._els);
+    this._fit();
+  }
+  _fit() {
+    const r = this.shadowRoot?.querySelector('.r'); if (!r || !this._c) return;
+    const n = this._c.cards.length || 1, w = this.clientWidth;
+    const cols = w && w < n * (this._c.min || 260) ? 1 : n;
+    if (r._cols !== cols) { r._cols = cols; r.style.gridTemplateColumns = `repeat(${cols}, minmax(0, 1fr))`; }
+  }
+  set hass(h) {
+    this._h = h;
+    if (!this._c) return;
+    if (!this._els) {
+      if (!this._pending) { this._pending = true; this._build().catch(err => warn('row', 'dash-row:', err)).finally(() => { this._pending = false; }); }
+      return;
+    }
+    for (const el of this._els) el.hass = h;
+  }
+  disconnectedCallback() { this._ro?.disconnect(); this._ro = null; }
+  connectedCallback() { if (this.shadowRoot) { this._watch(); this._fit(); } }
+  getCardSize() { return 3; }
+}
+
+// --- custom:dash-stack: several cards in one card frame. HA's vertical stack lays them out; the frame is one ha-card
+// with the theme's border and shadow, and the cards inside lose their own frame.
+class DashStack extends HTMLElement {
+  static getStubConfig() { return {cards: [{type: 'markdown', content: 'A'}, {type: 'markdown', content: 'B'}]}; }
+  setConfig(c) { needCards(c, 'dash-stack'); this._c = c; this._el = null; if (this._h) this.hass = this._h; }
+  async _build() {
+    if (!this.shadowRoot) {
+      this.attachShadow({mode: 'open'}).innerHTML = `<style>
+        :host { display:block; }
+        ha-card { overflow:hidden; border:var(--dash-stack-border, var(--ha-card-border-width, 1px) solid var(--ha-card-border-color, var(--divider-color, #e0e0e0)));
+          box-shadow:var(--dash-stack-shadow, var(--ha-card-box-shadow, none));
+          background:var(--ha-card-background, var(--card-background-color, #fff));
+          -webkit-backdrop-filter:var(--ha-card-backdrop-filter, none); backdrop-filter:var(--ha-card-backdrop-filter, none); }
+        .s { --ha-card-border-width:0px; --ha-card-box-shadow:none; --ha-card-background:transparent; --ha-card-border-radius:0px; --ha-card-backdrop-filter:none; }
+        </style><ha-card><div class="s"></div></ha-card>`;
+    }
+    const hp = await helpers();
+    const el = hp.createCardElement({type: 'vertical-stack', cards: this._c.cards});
+    el.addEventListener('ll-rebuild', ev => { ev.stopPropagation(); this._el = null; this._build(); }, {once: true});
+    if (this._h) el.hass = this._h;
+    this._el = el;
+    this.shadowRoot.querySelector('.s').replaceChildren(el);
+  }
+  set hass(h) {
+    this._h = h;
+    if (!this._c) return;
+    if (!this._el) {
+      if (!this._pending) { this._pending = true; this._build().catch(err => warn('stack', 'dash-stack:', err)).finally(() => { this._pending = false; }); }
+      return;
+    }
+    this._el.hass = h;
+  }
+  getCardSize() { return this._el?.getCardSize ? this._el.getCardSize() : (this._c?.cards.length || 1); }
+}
+
+// --- custom:dash-heading: a section header as a solid bar (stays readable on busy backgrounds). Same keys as HA's
+// heading card (heading, icon); one grid row like the heading card.
+class DashHeading extends HTMLElement {
+  static getStubConfig() { return {heading: 'Heading', icon: 'mdi:home'}; }
+  setConfig(c) {
+    this._c = c || {};
+    if (!this.shadowRoot) this.attachShadow({mode: 'open'});
+    const accent = 'var(--dash-heading-accent, var(--primary-color, #03a9f4))';
+    this.shadowRoot.innerHTML = `<style>
+      :host { display:block; height:100%; }
+      .w { height:100%; display:flex; align-items:flex-end; }
+      .b { box-sizing:border-box; width:100%; height:44px; display:flex; align-items:center; gap:10px; padding:0 14px;
+        border-radius:var(--ha-card-border-radius, 12px); border:1px solid var(--ha-card-border-color, var(--divider-color, rgba(127,127,127,.25)));
+        background:var(--dash-heading-background, linear-gradient(90deg, color-mix(in srgb, ${accent} 16%, transparent), color-mix(in srgb, ${accent} 4%, transparent) 45%, transparent 80%),
+          color-mix(in srgb, var(--dash-card-solid, var(--ha-card-background, var(--card-background-color, #1c1c1c))) 50%, transparent));
+        box-shadow:inset 2px 0 0 color-mix(in srgb, ${accent} 85%, transparent), 0 4px 14px rgba(0,0,0,.2);
+        -webkit-backdrop-filter:blur(6px); backdrop-filter:blur(6px); }
+      ha-icon { --mdc-icon-size:20px; color:var(--dash-hl, ${accent}); display:flex; }
+      .t { font-size:14px; font-weight:600; letter-spacing:.09em; text-transform:uppercase; color:var(--primary-text-color);
+        white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+      </style><div class="w"><div class="b">${this._c.icon ? `<ha-icon icon="${esc(this._c.icon)}"></ha-icon>` : ''}<span class="t">${esc(this._c.heading)}</span></div></div>`;
+  }
+  set hass(h) { this._h = h; }
+  getCardSize() { return 1; }
+  getGridOptions() { return {columns: 'full', rows: 1, min_columns: 3}; }
+}
+
+for (const [tag, cls] of [['dash-popup', DashPopupCard], ['dash-row', DashRow], ['dash-stack', DashStack], ['dash-heading', DashHeading],
+                          ['dash-popup-host', class extends HTMLElement {}]])
+  if (!customElements.get(tag)) customElements.define(tag, cls);
+
+window.customCards = window.customCards || [];
+for (const c of [
+  {type: 'dash-popup', name: 'Dash pop-up', description: 'A pop-up, opened from any view of the dashboard by its #hash.'},
+  {type: 'dash-row', name: 'Dash row', description: 'Cards side by side, equally tall; stacked on narrow screens.'},
+  {type: 'dash-stack', name: 'Dash stack', description: 'Several cards inside one card frame.'},
+  {type: 'dash-heading', name: 'Dash heading', description: 'A section header bar that stays readable on busy backgrounds.'},
+]) if (!window.customCards.some(x => x.type === c.type)) window.customCards.push(c);

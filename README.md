@@ -1,0 +1,198 @@
+# Dash Pop-up
+
+Pop-ups for Home Assistant dashboards that open from a URL hash, plus three small layout cards that go well inside them.
+
+- **`custom:dash-popup`**: a pop-up made of ordinary cards. Any view of the dashboard opens it by navigating to its
+  `#hash`. Pop-ups can open other pop-ups; closing one returns to the one before.
+- **`custom:dash-row`**: cards side by side, all as tall as the tallest, stacked on narrow screens.
+- **`custom:dash-stack`**: several cards in one card frame.
+- **`custom:dash-heading`**: a section header bar that stays readable on busy backgrounds.
+
+No other custom cards are needed. One JavaScript file, no build step, no dependencies.
+
+## What the pop-ups do
+
+- Desktop: a centred dialog that looks and animates like Home Assistant's own dialogs (same scrim variables).
+- Phones (below 640 px): a bottom sheet with safe-area padding; swipe down on its header to close.
+- Close with the ✕ button, Esc, a click beside it, or the browser's back button.
+- Nested pop-ups: opening a pop-up from inside another adds one history step. The header shows a back link, and
+  closing returns to the previous pop-up.
+- Optional header entity: its icon opens the entity's more-info dialog, its state shows under the title, and
+  switches, lights, fans, input booleans and automations get an on/off toggle.
+- Reloading the page or opening a link that carries the hash opens the pop-up directly.
+- Built pop-ups are kept (the last 8), so reopening one is instant.
+- Header texts follow Home Assistant's language: English and German are built in, other languages use English. State
+  texts come from Home Assistant and are translated as usual.
+
+## Installation
+
+### HACS (custom repository)
+
+1. HACS → ⋮ → **Custom repositories** → repository `https://github.com/Cataclysm/dash-popup`, type **Dashboard**.
+2. Install **Dash Pop-up**, then reload the browser.
+
+HACS adds the dashboard resource for you.
+
+### Manual
+
+1. Copy `dash-popup.js` to `/config/www/dash-popup.js`.
+2. Settings → Dashboards → ⋮ → **Resources** → add `/local/dash-popup.js` as **JavaScript module**.
+3. Reload the browser.
+
+## Usage
+
+### 1. Define a pop-up
+
+Put a `custom:dash-popup` card anywhere in the dashboard. The pop-up's cards are not shown on the view; the card itself
+shows as a small entry with the pop-up's name and hash, and clicking it opens the pop-up. A tidy place for all of them is
+a view of their own with **Hide from the navigation bar** (`visible: false`) set:
+
+```yaml
+views:
+  - title: Pop-ups
+    path: popups
+    visible: false
+    cards:
+      - type: custom:dash-popup
+        hash: "#living-room"
+        name: Living room
+        icon: mdi:sofa
+        entity: light.living_room
+        cards:
+          - type: custom:dash-heading
+            heading: Lights
+            icon: mdi:lightbulb
+          - type: custom:dash-row
+            min: 220
+            cards:
+              - type: tile
+                entity: light.ceiling
+              - type: tile
+                entity: light.floor_lamp
+          - type: history-graph
+            entities:
+              - sensor.living_room_temperature
+```
+
+| Option | Required | Description |
+|---|---|---|
+| `hash` | yes | The pop-up's address, e.g. `"#living-room"`. The `#` may be left out. Quote it in YAML. |
+| `name` | no | Title in the header. |
+| `icon` | no | Header icon (default `mdi:dock-window`). |
+| `entity` | no | Header entity: state text, more-info on the icon, toggle for switch, light, fan, input_boolean and automation. |
+| `aliases` | no | More hashes that open the same pop-up, e.g. `["#lounge"]`. |
+| `cards` | no | The pop-up's cards (any cards, laid out in a vertical stack). |
+
+Pop-ups belong to their dashboard: a hash opens a pop-up defined anywhere in the same dashboard.
+
+### 2. Open it
+
+With any card's tap action:
+
+```yaml
+tap_action:
+  action: navigate
+  navigation_path: "#living-room"
+```
+
+From JavaScript (for example in a custom card or a template card):
+
+```js
+if (!window.dashPopup?.open('#living-room')) { /* fall back, e.g. to more-info */ }
+```
+
+`window.dashPopup`:
+
+| Member | Description |
+|---|---|
+| `open(hash)` | Opens the pop-up. Returns `false` when this dashboard has no such pop-up, or when the dashboard's configuration cannot be read (see below); `true` otherwise. |
+| `close()` | Closes the top pop-up (back to the previous one, if nested). |
+| `has(hash)` | `true` when the current dashboard defines the pop-up. |
+| `version` | The loaded version. |
+
+## Layout cards
+
+### dash-row
+
+```yaml
+type: custom:dash-row
+min: 260          # px per card; narrower than cards × min → one column
+cards:
+  - type: tile
+    entity: light.a
+  - type: tile
+    entity: light.b
+```
+
+Unlike the grid card, the cards stretch to the same height, and the row becomes a single column on narrow screens.
+
+### dash-stack
+
+```yaml
+type: custom:dash-stack
+cards:
+  - type: entities
+    entities: [sensor.temperature]
+  - type: history-graph
+    entities: [sensor.temperature]
+```
+
+One frame around all cards; the inner cards lose their own border, shadow and background.
+
+### dash-heading
+
+```yaml
+type: custom:dash-heading
+heading: Climate
+icon: mdi:thermometer
+```
+
+Same keys as Home Assistant's heading card; spans the full width of a section.
+
+## Theming
+
+All variables are optional; set them in your theme.
+
+| Variable | Default | Used for |
+|---|---|---|
+| `dash-pop-bg` | `primary-background-color` | Pop-up background |
+| `dash-pop-width` | `760px` | Pop-up width on desktop |
+| `dash-pop-radius` | `24px` | Pop-up corner radius on desktop |
+| `dash-card-solid` | `card-background-color` | Card background inside pop-ups (cards in pop-ups are never transparent) |
+| `dash-on` | `primary-color` | Header icon and toggle when the entity is on |
+| `dash-row-gap` | `12px` | Gap between cards in `dash-row` |
+| `dash-stack-border` | the card border | Frame of `dash-stack` |
+| `dash-stack-shadow` | `ha-card-box-shadow` | Shadow of `dash-stack` |
+| `dash-heading-accent` | `primary-color` | Accent stripe and tint of `dash-heading` |
+| `dash-heading-background` | accent tint over the card colour | Full background of `dash-heading` |
+| `dash-hl` | `dash-heading-accent` | Icon colour of `dash-heading` |
+
+The scrim behind the pop-up uses Home Assistant's own dialog variables (`ha-dialog-scrim-backdrop-filter`,
+`mdc-dialog-scrim-color`).
+
+## How it reads the dashboard, and what happens when that fails
+
+The pop-ups need the dashboard's configuration to find their definitions. They read it from Home Assistant's panel
+element first: that is immediate and follows edits without a reload, but the element is internal to Home Assistant's
+frontend and could move in a future release. If it can't be found, the configuration is read through Home Assistant's
+public WebSocket command `lovelace/config` instead (and read again after the dashboard is saved).
+
+If neither works:
+
+- the browser console shows one warning starting with `dash-popup`;
+- `dashPopup.open()` returns `false`, so callers can fall back (for example to more-info);
+- nothing else on the page changes.
+
+If Home Assistant's card helpers (`window.loadCardHelpers`) are missing, an open pop-up shows a short message instead of
+its cards, and the console says why. Errors in a pop-up's own cards show as Home Assistant's usual error cards inside it.
+
+## Development
+
+```sh
+npm install
+npm test          # jsdom tests: overlay, nesting, failure behaviour, layout cards
+```
+
+## Licence
+
+MIT, see [LICENSE](LICENSE).

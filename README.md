@@ -174,7 +174,7 @@ is only the frame. The visual editor covers the simple header options.
 | Option | Description |
 |---|---|
 | `cards` | The cards in the box (required, may be an empty list). |
-| `name`, `secondary` | Header text and a small second line under it. |
+| `name`, `secondary` | Header text and a small second line under it. The header is as high with a second line as without one. |
 | `icon`, `icon_color` | Header icon. |
 | `size` | `large` for a big icon and name, for example a temperature. |
 | `entity` | Its state shows at the right, and a tap on the header opens its details. |

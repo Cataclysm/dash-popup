@@ -10,6 +10,13 @@ Pop-ups for Home Assistant dashboards that open from a URL hash, plus three smal
 
 No other custom cards are needed. One JavaScript file, no build step, no dependencies.
 
+![A pop-up with a header, two heading bars, three tiles side by side and a graph](images/popup-desktop.png)
+
+<img src="images/popup-phone.png" alt="The same pop-up as a bottom sheet on a phone" width="260">
+
+*The images are rendered by the real `dash-popup.js` in a test page with stand-in cards and invented data, with Home
+Assistant's default dark colours. They are not screenshots of a real Home Assistant.*
+
 ## What the pop-ups do
 
 - Desktop: a centred dialog that looks and animates like Home Assistant's own dialogs (same scrim variables).
@@ -28,7 +35,10 @@ No other custom cards are needed. One JavaScript file, no build step, no depende
 
 ### Marketplace (Home Assistant 2026.11 and later)
 
-Dash Pop-up is not in the Marketplace catalogue; add it from its link:
+[![Open your Home Assistant instance and open this repository in the Marketplace.](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=Cataclysm&repository=dash-popup&category=plugin)
+
+Dash Pop-up is not in the Marketplace catalogue yet; the button above opens it in your Home Assistant. Or add it from its
+link:
 
 1. **Settings → Marketplace → Add from link**.
 2. Enter `https://github.com/Cataclysm/dash-popup` and approve the GitHub sign-in when asked.

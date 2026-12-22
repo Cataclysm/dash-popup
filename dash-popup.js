@@ -2,7 +2,7 @@
 // https://github.com/Cataclysm/dash-popup · MIT licence
 //
 // A pop-up is a card of type `custom:dash-popup` anywhere in the dashboard's configuration (a hidden view is a good
-// place): {hash, name, icon?, entity?, aliases?, cards}. Any view of the same dashboard opens it by putting its hash into
+// place): {hash, name, icon?, entity?, header_card?, active?, active_color?, aliases?, cards}. Any view of the same dashboard opens it by putting its hash into
 // the URL: a `navigate` tap action to '#hash', HA's own navigation, or `window.dashPopup.open('#hash')`.
 //
 // Back behaviour: a pop-up opened from another pop-up is one history step on top of it, so closing it (button, Esc,
@@ -19,7 +19,7 @@
 // Phones: below 640 px the pop-up is a bottom sheet (safe areas, dynamic viewport height, swipe down on its header to
 // close).
 
-const VERSION = '1.0.2';
+const VERSION = '1.1.0';
 const TAG = 'dash-popup';
 const P = globalThis.__dashPopup || (globalThis.__dashPopup = {});
 
@@ -79,6 +79,10 @@ const CSS = `
 .ic.on { background:color-mix(in srgb, var(--dash-on, var(--primary-color, #03a9f4)) 18%, transparent); color:var(--dash-on, var(--primary-color, #03a9f4)); }
 .ic ha-icon { --mdc-icon-size:22px; }
 .tt { flex:1; min-width:0; }
+/* header_card: any card, at the right of the header, without a frame of its own; its text can follow --dash-header-align */
+.hc { flex:0 1 auto; min-width:0; max-width:60%; --dash-header-align:right; text-align:right; font-size:13px; color:var(--secondary-text-color);
+      --ha-card-background:transparent; --ha-card-border-width:0; --ha-card-box-shadow:none; }
+.hc > * { display:block; }
 .tt .n { font-size:20px; line-height:1.2; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .tt .s { font-size:12px; color:var(--secondary-text-color); margin-top:1px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .tg { position:relative; width:44px; height:26px; border-radius:999px; background:rgba(127,127,127,.3); cursor:pointer; flex:none; transition:background .2s; }
@@ -113,6 +117,10 @@ const CSS = `
   .bk { padding:12px 4px; }
   .tt .n { font-size:18px; }
   .bd { padding:0 10px 14px; }
+  /* too narrow beside the title: the header card gets a line of its own, under the title */
+  .hd.has-hc { flex-wrap:wrap; row-gap:6px; }
+  .hd.has-hc .tt { flex-basis:0; }
+  .hc { order:1; flex-basis:100%; max-width:none; box-sizing:border-box; padding-left:52px; --dash-header-align:left; text-align:left; }
 }
 @media (prefers-reduced-motion:reduce) { .sheet, .scrim, :host(:not(.open)) .sheet { transition:none !important; } .bd.fade { animation:none; } }`;
 
@@ -210,7 +218,7 @@ function close() {
 // on only its states: the cards then get them from HA themselves), and a timer instead of a per-frame loop lets phones
 // idle between updates
 const PUMP_MS = 250;
-let host = null, root = null, shown = null, stack = null, lastHass = null, headState, raf = 0, building = 0, scrollLock = '';
+let host = null, root = null, shown = null, stack = null, lastHass = null, headStates = [], headCard = null, raf = 0, building = 0, scrollLock = '';
 // built pop-ups are kept (most recently used first) so reopening one is instant
 const built = new Map(), KEEP = 8;
 function mount() {
@@ -240,7 +248,7 @@ function swipe(sheet, handle) {
   let y0 = 0, t0 = 0, dy = 0, on = false;
   const phone = () => matchMedia('(max-width:640px)').matches;
   handle.addEventListener('touchstart', ev => {
-    if (!phone() || ev.touches.length !== 1 || ev.target.closest('[data-a]')) return;
+    if (!phone() || ev.touches.length !== 1 || ev.composedPath().some(n => n.matches?.('[data-a], [onclick]'))) return;
     on = true; y0 = ev.touches[0].clientY; t0 = ev.timeStamp; dy = 0;
     sheet.classList.add('drag');
   }, {passive: true});
@@ -261,18 +269,30 @@ function swipe(sheet, handle) {
 }
 
 const ON = ['on', 'open', 'heat', 'cool', 'heat_cool', 'playing', 'cleaning', 'home'];
+// the states the header shows: the header entity's and those that light up its icon
+const watched = def => [def.entity, ...[].concat(def.active || [])].filter(Boolean);
 function header(def) {
   const h = hass(), s = def.entity && h?.states?.[def.entity];
-  headState = s;
+  headStates = watched(def).map(id => h?.states?.[id]);
   const live = s && !['unavailable', 'unknown'].includes(s.state), on = s && ON.includes(s.state);
+  const lit = on || [].concat(def.active || []).some(id => ON.includes(h?.states?.[id]?.state));
   const sub = s ? (h.formatEntityState ? h.formatEntityState(s) : s.state) : '';   // HA's own, translated state text
   const canToggle = s && /^(switch|light|fan|input_boolean|automation)\./.test(def.entity);
   const prev = trail.length > 1 ? REG[trail[trail.length - 2].hash] : null;
-  return `<div class="grab"></div><div class="ic ${s ? 'ent' : ''} ${on ? 'on' : ''}" ${s ? `data-a="info" title="${esc(t('details'))}"` : ''}><ha-icon icon="${esc(def.icon || 'mdi:dock-window')}"></ha-icon></div>
+  return `<div class="grab"></div><div class="ic ${s ? 'ent' : ''} ${lit ? 'on' : ''}" ${lit && def.active_color ? `style="--dash-on:${esc(def.active_color)}"` : ''} ${s ? `data-a="info" title="${esc(t('details'))}"` : ''}><ha-icon icon="${esc(def.icon || 'mdi:dock-window')}"></ha-icon></div>
     <div class="tt"><div class="n">${esc(def.name || '')}</div>${sub ? `<div class="s">${esc(sub)}</div>` : ''}</div>
+    ${def.header_card ? '<div class="hc"></div>' : ''}
     ${canToggle ? `<div class="tg ${on ? 'on' : ''} ${live ? '' : 'na'}" data-a="toggle" role="switch" aria-checked="${on ? 'true' : 'false'}" title="${esc(t('toggle'))}"></div>` : ''}
     ${prev ? `<span class="bk" data-a="close" title="${esc(t('back'))}">‹ ${esc(prev.name)}</span>` : ''}
     <div class="x" data-a="close" role="button" title="${esc(prev ? t('backTo', {name: prev.name || ''}) : t('close'))}"><ha-icon icon="${prev ? 'mdi:arrow-left' : 'mdi:close'}"></ha-icon></div>`;
+}
+
+// the header's markup is replaced when a state it shows changes; the header card is an element of its own and moves over
+function paintHeader(def) {
+  const hd = root.querySelector('.hd');
+  hd.classList.toggle('has-hc', !!def.header_card);
+  hd.innerHTML = header(def);
+  if (headCard) hd.querySelector('.hc')?.append(headCard);
 }
 
 function pump() {
@@ -280,8 +300,8 @@ function pump() {
   if (!shown) return;
   const h = hass(), def = REG && REG[shown];
   if (h && def) {
-    if (h !== lastHass) { lastHass = h; if (stack) stack.hass = h; }
-    if (def.entity && h.states?.[def.entity] !== headState) root.querySelector('.hd').innerHTML = header(def);   // only the entity's state shows in it
+    if (h !== lastHass) { lastHass = h; if (stack) stack.hass = h; if (headCard) headCard.hass = h; }
+    if (watched(def).some((id, i) => h.states?.[id] !== headStates[i])) paintHeader(def);
   }
   raf = setTimeout(pump, PUMP_MS);
 }
@@ -296,7 +316,9 @@ async function build(def) {
   if (typeof window.loadCardHelpers !== 'function') { warn('helpers', 'window.loadCardHelpers is missing.'); return message(t('noHelpers')); }
   try {
     const helpers = await window.loadCardHelpers();
-    return helpers.createCardElement({type: 'vertical-stack', cards: Array.isArray(def.cards) ? def.cards : []});
+    const el = helpers.createCardElement({type: 'vertical-stack', cards: Array.isArray(def.cards) ? def.cards : []});
+    if (def.header_card) el._head = helpers.createCardElement(def.header_card);   // kept and dropped with the pop-up's cards
+    return el;
   } catch (err) {
     warn('build:' + def.hash, `pop-up ${def.hash} could not be built:`, err);
     return message(t('failed', {error: err?.message || err}));
@@ -310,7 +332,7 @@ async function render() {
   if (!def) { hide(); return; }
   if (!mount()) return;
   const id = ++building;                                   // also stops a pop-up that is still being built
-  if (shown && reg[shown] === def) { root.querySelector('.hd').innerHTML = header(def); return; }
+  if (shown && reg[shown] === def) { paintHeader(def); return; }
   let el = built.get(def);
   if (!el) {
     el = await build(def);
@@ -326,7 +348,9 @@ async function render() {
   const first = !shown;
   if (!first) { bd.classList.remove('fade'); void bd.offsetWidth; bd.classList.add('fade'); }
   shown = top.hash; stack = el; lastHass = hass();
-  root.querySelector('.hd').innerHTML = header(def);
+  headCard = el._head || null;
+  if (headCard) headCard.hass = hass();
+  paintHeader(def);
   root.querySelector('.sheet').setAttribute('aria-label', def.name || '');
   if (first) {
     scrollLock = document.documentElement.style.overflow;
@@ -341,12 +365,12 @@ async function render() {
 function hide() {
   building++;
   if (!shown) return;
-  shown = null; stack = null; lastHass = null;
+  shown = null; stack = null; headCard = null; lastHass = null;
   if (raf) { clearTimeout(raf); raf = 0; }
   document.documentElement.style.overflow = scrollLock;
   const r = root;
   host.classList.remove('open');
-  setTimeout(() => { if (!shown) r.querySelector('.bd').replaceChildren(); }, 380);   // after the exit animation
+  setTimeout(() => { if (!shown) { r.querySelector('.bd').replaceChildren(); r.querySelector('.hd').replaceChildren(); } }, 380);   // after the exit animation
 }
 
 // --- public API ---------------------------------------------------------------------------------------------------------

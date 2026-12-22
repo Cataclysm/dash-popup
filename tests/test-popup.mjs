@@ -54,5 +54,22 @@ const pl = hr.querySelector('home-assistant-main').shadowRoot.querySelector('ha-
 pl.lovelace = {config: {...config}};   // an edited dashboard is a new config object
 go('#x'); await sleep(40);
 ok(!R().querySelector('.tt img') && name() === '<img src=x onerror=alert(1)>', 'pop-up name is shown as text');
+
+// header card and the icon highlight from other entities
+config.views[1].cards.push(pop('#st', 'Station', {header_card: {type: 'markdown', content: 'meta'}, active: ['binary_sensor.a', 'binary_sensor.b'], active_color: '#ffa000'}));
+pl.lovelace = {config: {...config}};
+const sensors = a => ({'binary_sensor.a': {state: a}, 'binary_sensor.b': {state: 'off'}});
+ha.hass = {...ha.hass, states: sensors('off')};
+go('#st'); await sleep(40);
+const card = R().querySelector('.hd .hc > div');
+ok(card?.dataset.type === 'markdown' && card.hass === ha.hass, 'header card is built, placed in the header and gets hass');
+ok(!R().querySelector('.ic.on'), 'icon not highlighted while nothing is on');
+ha.hass = {...ha.hass, states: sensors('on')}; await sleep(300);
+ok(R().querySelector('.ic.on')?.getAttribute('style') === '--dash-on:#ffa000', 'icon highlighted in active_color');
+ok(R().querySelector('.hd .hc > div') === card && card.hass === ha.hass, 'header card survives a repaint and follows hass');
+go('#x'); await sleep(40);
+ok(!R().querySelector('.hc') && !R().querySelector('.hd.has-hc'), 'a pop-up without header card has none');
+R().querySelector('.x').click(); await sleep(60);
+ok(R().querySelector('.hd .hc > div') === card, 'the same header card comes back with its pop-up');
 ok(warnings.length === 0, 'no warnings', warnings);
 done('test-popup');

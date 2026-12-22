@@ -19,7 +19,7 @@
 // Phones: below 640 px the pop-up is a bottom sheet (safe areas, dynamic viewport height, swipe down on its header to
 // close).
 
-const VERSION = '1.0.0';
+const VERSION = '1.0.1';
 const TAG = 'dash-popup';
 const P = globalThis.__dashPopup || (globalThis.__dashPopup = {});
 

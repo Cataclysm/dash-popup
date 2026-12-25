@@ -98,7 +98,7 @@ const CSS = `
 .x { width:40px; height:40px; border-radius:50%; flex:none; display:flex; align-items:center; justify-content:center; cursor:pointer;
      background:rgba(127,127,127,.12); color:var(--primary-text-color); }
 .x:active { background:rgba(127,127,127,.24); }
-@media (hover:hover) { .x:hover { background:rgba(127,127,127,.24); } .bk:hover { color:var(--primary-text-color); } }
+@media (hover:hover) { .x:hover, .ic.ent:hover { background:rgba(127,127,127,.24); } .ic.on.ent:hover, .tg:hover { filter:brightness(1.2); } .bk:hover { color:var(--primary-text-color); } }
 .x ha-icon { --mdc-icon-size:22px; }
 .bk { font-size:12px; color:var(--secondary-text-color); padding:0 4px; white-space:nowrap; cursor:pointer; }
 .bd { overflow:auto; overscroll-behavior:contain; -webkit-overflow-scrolling:touch; padding:0 14px 16px; flex:1; --vertical-stack-card-gap:12px; }
@@ -557,7 +557,8 @@ ha-card { display:flex; flex-direction:column; height:100%; box-sizing:border-bo
 @media (hover:hover) {
   .m[data-i]:hover { filter:brightness(1.4); color:var(--primary-text-color); }
   .b[data-i]:hover { background:color-mix(in srgb, var(--primary-text-color, #888) 12%, transparent); }
-  .p[data-i]:hover { filter:brightness(1.2); }
+  .p[data-i]:hover, .w[data-i]:hover { filter:brightness(1.2); }
+  .l[data-i]:hover { filter:brightness(1.3); }
   .g span[data-i]:hover { background:color-mix(in srgb, var(--primary-text-color, #888) 6%, transparent); }
 }`;
 const HEADER_KEYS = ['name', 'secondary', 'icon', 'entity', 'text', 'items', 'badges', 'header_card'];

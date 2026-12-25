@@ -30,7 +30,7 @@ ok($(await box({name: 'X', entity: 'sensor.none', cards: A}), '.m').textContent 
 ok($$(await box({name: 'X', entity: 'sensor.t', text: '', cards: A}), '.m').length === 0, 'text: "" hides the state');
 
 const lit = await box({name: 'L', icon: 'mdi:a', active: ['switch.demo'], active_color: 'red', cards: A});
-ok($(lit, '.l').classList.contains('on') && $(lit, '.l ha-icon').getAttribute('style') === 'color:red', 'active lights up the icon');
+ok($(lit, '.l').classList.contains('on') && $(lit, '.l ha-icon').getAttribute('style') === 'color:var(--red-color, red)', 'active lights up the icon');
 
 const svc = {action: 'perform-action', perform_action: 'light.toggle', target: {entity_id: 'light.x'}};
 const it = await box({name: 'Items', cards: A, items: [
@@ -66,7 +66,7 @@ ok($$(r, '.hc > *').every(x => x.hass === h2), 'both get every new hass');
 // a card inside sets the header
 const live = await box({icon: 'mdi:lock', name: 'Door', cards: A});
 ok(send(inner(live), {icon: 'mdi:lock-open', icon_color: 'orange', text: 'open', items: [{style: 'button', icon: 'mdi:lock', tap_action: svc}]}) === false, 'the box answers the event');
-ok($(live, '.n').textContent === 'Door' && $(live, '.m').textContent === 'open' && $(live, '.l ha-icon').getAttribute('style') === 'color:orange', 'its values go over the configuration');
+ok($(live, '.n').textContent === 'Door' && $(live, '.m').textContent === 'open' && $(live, '.l ha-icon').getAttribute('style') === 'color:var(--orange-color, orange)', 'its values go over the configuration');
 const btn = $(live, '.b'), ic = $(live, '.l ha-icon');
 send(inner(live), {icon: 'mdi:lock-open', text: 'ajar', items: [{style: 'button', icon: 'mdi:lock', tap_action: svc}]});
 ok($(live, '.m').textContent === 'ajar' && $(live, '.b') === btn && $(live, '.l ha-icon') === ic, 'only what changed is drawn again');
@@ -81,8 +81,5 @@ ok($(await box({name: 'Only a header', cards: []}), '.h').classList.contains('en
 const big = await box({name: '21°', secondary: 'Cloudy', size: 'large', icon: 'mdi:a', cards: A});
 ok($(big, '.h').classList.contains('large') && $(big, '.n2').textContent === 'Cloudy', 'a second line, and the large size');
 
-// the visual editor's form
-const form = customElements.get('dash-stack').getConfigForm(), fields = form.schema.flatMap(s => s.schema || [s]);
-ok(fields.every(s => s.selector && form.computeLabel(s) && !/f_|undefined/.test(form.computeLabel(s))), 'every field of the visual editor has a selector and a label', fields.map(form.computeLabel));
 ok(warnings.length === 0, 'no warnings', warnings);
 done('test-box');

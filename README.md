@@ -30,6 +30,7 @@ Assistant's default dark colours. They are not screenshots of a real Home Assist
 - Reloading the page or opening a link that carries the hash opens the pop-up directly.
 - Built pop-ups are kept (the last 8), so reopening one is instant.
 - Optional header card: live information next to the title, so the pop-up's cards need no header of their own.
+- Visual editors for all four cards, in English and German.
 - Header texts follow Home Assistant's language: English and German are built in, other languages use English. State
   texts come from Home Assistant and are translated as usual.
 
@@ -169,7 +170,7 @@ cards:
 ![Four boxes: a temperature, a robot vacuum with two buttons, doors with two pills, lights with a switch](images/boxes.png)
 
 One frame around all cards; the inner cards lose their own border, shadow and background. Without header options the box
-is only the frame. The visual editor covers the simple header options.
+is only the frame. The visual editor covers all options; cards are edited with Home Assistant's own editors.
 
 | Option | Description |
 |---|---|

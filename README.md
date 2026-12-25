@@ -290,6 +290,9 @@ npm install
 npm test          # jsdom tests: overlay, nesting, failure behaviour, layout cards
 ```
 
+`tests/test-design.mjs` checks the design rules these cards share with the other Cataclysm cards: one type scale, colours from
+the theme with a default, clickable things that light up under the pointer, nothing nudged into place by pixels.
+
 ## Licence
 
 MIT, see [LICENSE](LICENSE).
